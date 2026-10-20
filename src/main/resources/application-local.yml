@@ -1,0 +1,9 @@
+# Local development on a developer machine.
+spring:
+  config:
+    # Loads KEY=VALUE pairs from a git-ignored .env file in the project root, if present.
+    import: optional:file:.env[.properties]
+
+logging:
+  level:
+    com.asyncflow: DEBUG

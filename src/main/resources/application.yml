@@ -1,0 +1,35 @@
+# Shared configuration. Anything environment-specific comes from environment variables,
+# so the same jar runs locally, in Docker, and in the cloud without code changes.
+spring:
+  application:
+    name: asyncflow
+  profiles:
+    # Used only when SPRING_PROFILES_ACTIVE is not set, so plain `mvn spring-boot:run` uses "local".
+    default: local
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+  jpa:
+    open-in-view: false          # no lazy loading in the web layer; forces explicit fetching in services
+    hibernate:
+      ddl-auto: validate         # Flyway owns the schema; Hibernate only verifies it matches
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+server:
+  port: ${SERVER_PORT:8080}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info     # nothing else is exposed over HTTP
+  endpoint:
+    health:
+      show-details: never
