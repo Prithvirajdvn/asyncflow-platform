@@ -1,6 +1,6 @@
 # AsyncFlow
 
-Task management backend (Java 17, Spring Boot 3, PostgreSQL, Flyway). Currently at **Milestone 1: project skeleton**.
+Task management backend (Java 17, Spring Boot 3, PostgreSQL, Flyway). Currently at **Milestone 2: schema, entities and repositories**.
 
 ## Prerequisites (Windows)
 
