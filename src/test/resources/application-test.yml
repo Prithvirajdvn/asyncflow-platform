@@ -6,3 +6,8 @@ spring:
     url: ${TEST_DB_URL}
     username: ${TEST_DB_USERNAME}
     password: ${TEST_DB_PASSWORD}
+
+app:
+  jwt:
+    # Test-only value so tests need no real secret. Never use it outside tests.
+    secret: test-only-secret-not-for-real-use-0123456789abcdef

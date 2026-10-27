@@ -1,21 +1,19 @@
 # AsyncFlow
 
-Task management backend (Java 17, Spring Boot 3, PostgreSQL, Flyway). Currently at **Milestone 2: schema, entities and repositories**.
+Task management backend (Java 17, Spring Boot 3, PostgreSQL, Flyway, JWT security).
+Currently at **Milestone 4: authentication and authorization**.
+API: `docs/API.md`. File-by-file reference: `docs/PROJECT_FILES.md`.
 
 ## Prerequisites (Windows)
 
-- JDK 17 (e.g. `winget install EclipseAdoptium.Temurin.17.JDK`)
-- Maven 3.9+ (zip from maven.apache.org, or `choco install maven`)
-- PostgreSQL 14+ (EDB installer, or `winget install PostgreSQL.PostgreSQL.16`)
-  - Alternative if you prefer not to install it: a throwaway container just for the database,
-    `docker run --name asyncflow-db -e POSTGRES_PASSWORD=postgres -p 5432:5432 -d postgres:16`
-
-Check: `java -version`, `mvn -version`, `psql --version`
+- JDK 17 (IntelliJ can download it: File > Project Structure > SDK > Download JDK)
+- Maven 3.9+ (IntelliJ bundles one) and PostgreSQL 14+ (16 or 18 is fine)
+- Postman (for trying the API)
 
 ## Database setup
 
 ```sql
--- psql -U postgres
+-- pgAdmin Query Tool, or: psql -U postgres
 CREATE USER asyncflow WITH PASSWORD 'choose-a-password';
 CREATE DATABASE asyncflow OWNER asyncflow;
 CREATE DATABASE asyncflow_test OWNER asyncflow;
@@ -25,20 +23,41 @@ CREATE DATABASE asyncflow_test OWNER asyncflow;
 
 ```powershell
 Copy-Item .env.example .env
-# edit .env and set the real passwords
 ```
 
-## Run, test, verify
+Edit `.env` (it is git-ignored, never commit it):
+- set the two database passwords;
+- set `JWT_SECRET` to a long random value (at least 32 characters). Generate one in PowerShell:
+
+```powershell
+$b = New-Object byte[] 48; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
+```
+
+The app refuses to start without a valid `JWT_SECRET`. Tests use their own fixed test-only secret.
+
+## Run and test
 
 ```powershell
 mvn spring-boot:run
 mvn test
-curl http://localhost:8080/actuator/health   # expect {"status":"UP"}
 ```
+
+Check: `http://localhost:8080/actuator/health` returns `{"status":"UP"}` (the only public endpoint besides register and login).
+
+## Try the API
+
+1. Import `docs/postman/AsyncFlow-M4.postman_collection.json` into Postman.
+2. Run folder **0. Setup** (registers and logs in three users; tokens are saved as variables).
+3. Run the other folders in order. Change the collection variable `actingAs` (`alice`, `bob`, `carol`) to call as another user.
+4. Tokens last `JWT_ACCESS_TOKEN_TTL` (60 minutes with the provided `.env.example`). After that, run the Login requests again.
+
+Admin endpoints need the ADMIN role: `UPDATE users SET role = 'ADMIN' WHERE email = '...';`, then log in again.
 
 ## Troubleshooting
 
-- `Could not resolve placeholder 'DB_URL'`: `.env` is missing or you are not running from the project root.
-- `password authentication failed`: password in `.env` does not match the one set in `CREATE USER`.
-- `Connection refused`: PostgreSQL service is not running (check Windows Services).
-- `Unsupported Database: PostgreSQL`: `flyway-database-postgresql` missing from `pom.xml`.
+- `Could not resolve placeholder 'DB_URL'` or `'JWT_SECRET'`: `.env` is missing, misnamed, or the run configuration's working directory is not the project root.
+- `app.jwt.secret ... must be at least 32 characters`: use a longer `JWT_SECRET`.
+- `password authentication failed`: the password in `.env` does not match the database user.
+- `NoUniqueBeanDefinitionException ... CurrentUserProvider`: the old `HeaderCurrentUserProvider.java` is still in `src/main/java/com/asyncflow/security`. Delete it.
+- `401` right after logging in: the `Authorization` header must be exactly `Bearer <token>`; the token may have expired.
+- Log line `Encoded password does not look like BCrypt`: a leftover Milestone 3 test user with a dummy password tried to log in. Register a new account instead.
