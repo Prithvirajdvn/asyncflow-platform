@@ -1,7 +1,7 @@
 # AsyncFlow
 
 Task management backend (Java 17, Spring Boot 3, PostgreSQL, Flyway, JWT security).
-Currently at **Milestone 4: authentication and authorization**.
+Currently at **Milestone 5: comments, activity history and notifications**.
 API: `docs/API.md`. File-by-file reference: `docs/PROJECT_FILES.md`.
 
 ## Prerequisites (Windows)
@@ -46,9 +46,9 @@ Check: `http://localhost:8080/actuator/health` returns `{"status":"UP"}` (the on
 
 ## Try the API
 
-1. Import `docs/postman/AsyncFlow-M4.postman_collection.json` into Postman.
+1. Import `docs/postman/AsyncFlow-M5.postman_collection.json` into Postman.
 2. Run folder **0. Setup** (registers and logs in three users; tokens are saved as variables).
-3. Run the other folders in order. Change the collection variable `actingAs` (`alice`, `bob`, `carol`) to call as another user.
+3. Run the other folders in order (folder 7 switches to bob for you; folder 8 holds the destructive requests: delete, remove, logout, so run it last). Change the collection variable `actingAs` (`alice`, `bob`, `carol`) to call as another user.
 4. Tokens last `JWT_ACCESS_TOKEN_TTL` (60 minutes with the provided `.env.example`). After that, run the Login requests again.
 
 Admin endpoints need the ADMIN role: `UPDATE users SET role = 'ADMIN' WHERE email = '...';`, then log in again.

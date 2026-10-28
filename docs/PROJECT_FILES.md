@@ -1,4 +1,4 @@
-# AsyncFlow: Project File Guide (as of Milestone 4)
+# AsyncFlow: Project File Guide (as of Milestone 5)
 
 This guide explains every file in the project: what it is for, and what each column, field and method means. Keep it in the `docs` folder of the project. As new milestones add files, add them here.
 
@@ -25,7 +25,7 @@ asyncflow/
 ├── docs/
 │   ├── PROJECT_FILES.md            This guide
 │   ├── API.md                      REST API contract, authentication, permissions, error format
-│   └── postman/AsyncFlow-M4.postman_collection.json   Importable Postman collection
+│   └── postman/AsyncFlow-M5.postman_collection.json   Importable Postman collection
 └── src/
     ├── main/
     │   ├── java/com/asyncflow/
@@ -34,6 +34,7 @@ asyncflow/
     │   │   ├── common/
     │   │   │   ├── entity/Auditable.java
     │   │   │   ├── exception/{ApiException, ApiError, GlobalExceptionHandler}
+    │   │   │   ├── text/Texts.java
     │   │   │   └── web/{PageRequests, PageResponse}
     │   │   ├── security/{CurrentUserProvider, JwtCurrentUserProvider, SecurityConfig, JwtConfig,
     │   │   │             JwtProperties, RevokedTokenValidator, JsonAuthenticationEntryPoint,
@@ -53,10 +54,15 @@ asyncflow/
     │   │   ├── task/        entity/{TaskStatus, TaskPriority, Task}
     │   │   │                repository/{TaskRepository, TaskSpecifications}
     │   │   │                dto/{CreateTaskRequest, UpdateTaskRequest, TaskFilter, TaskResponse}
-    │   │   │                service/TaskService   controller/TaskController
-    │   │   ├── comment/     entity/TaskComment           repository/TaskCommentRepository
-    │   │   ├── activity/    entity/{ActivityAction, TaskActivity}     repository/TaskActivityRepository
-    │   │   └── notification/ entity/{NotificationType, Notification}  repository/NotificationRepository
+    │   │   │                service/{TaskService, TaskAccessService}   controller/TaskController
+    │   │   ├── comment/     entity/TaskComment   repository/TaskCommentRepository
+    │   │   │                dto/{CreateCommentRequest, CommentResponse}
+    │   │   │                service/CommentService   controller/CommentController
+    │   │   ├── activity/    entity/{ActivityAction, TaskActivity}   repository/TaskActivityRepository
+    │   │   │                dto/ActivityResponse   service/ActivityService   controller/ActivityController
+    │   │   └── notification/ entity/{NotificationType, Notification}   repository/NotificationRepository
+    │   │                    dto/{NotificationResponse, UnreadCountResponse}
+    │   │                    service/NotificationService   controller/NotificationController
     │   └── resources/
     │       ├── application.yml
     │       ├── application-local.yml
@@ -65,11 +71,13 @@ asyncflow/
         ├── java/com/asyncflow/
         │   ├── AsyncFlowApplicationTests.java
         │   ├── persistence/ {RepositoryTestBase, UserRepositoryTest, ProjectRepositoryTest,
-        │   │                 TaskRepositoryTest, NotificationRepositoryTest}
+        │   │                 TaskRepositoryTest, NotificationRepositoryTest, CollaborationRepositoryTest}
         │   ├── project/service/ProjectMemberServiceTest
         │   ├── task/service/TaskServiceTest
+        │   ├── comment/service/CommentServiceTest
+        │   ├── notification/service/NotificationServiceTest
         │   ├── auth/ {AuthServiceTest, AuthApiTest}
-        │   └── api/ProjectTaskApiTest
+        │   └── api/ {ProjectTaskApiTest, CollaborationApiTest}
         └── resources/application-test.yml
 ```
 
@@ -131,8 +139,8 @@ Setup instructions: prerequisites, database creation SQL, `.env` setup, how to r
 | File | Purpose |
 |---|---|
 | `docs/PROJECT_FILES.md` | This guide |
-| `docs/API.md` | The REST API contract: every endpoint with body and status codes, how authentication and logout work (and their limitations), the project role permission table, list filters, the optimistic-locking rule and the error format |
-| `docs/postman/AsyncFlow-M4.postman_collection.json` | Postman collection with folders Setup, Auth, Projects, Members and Tasks. Collection variables: `baseUrl`, `password`, `actingAs` (alice, bob or carol: who the requests act as), `token_alice/bob/carol`, `userId_alice/bob/carol`, `projectId`, `taskId`, `taskVersion`. A collection-level script adds `Authorization: Bearer <token of actingAs>` to every request except register and login. Login requests save the token and user id; create requests save the new ids; the task update saves the new version |
+| `docs/API.md` | The REST API contract: every endpoint with body and status codes, how authentication and logout work (and their limitations), the project role permission table, list filters, the optimistic-locking rule, comments, the activity history (what is recorded and when), notifications (who gets one) and the error format |
+| `docs/postman/AsyncFlow-M5.postman_collection.json` | Postman collection with folders 0 Setup, 1 Auth, 2 Projects, 3 Members, 4 Tasks, 5 Comments, 6 Activity, 7 Notifications and 8 Cleanup. Collection variables: `baseUrl`, `password`, `actingAs` (alice, bob or carol: who the requests act as), `token_alice/bob/carol`, `userId_alice/bob/carol`, `projectId`, `taskId`, `taskVersion`, `commentId`, `notificationId`. A collection-level script adds `Authorization: Bearer <token of actingAs>` to every request except register, login and health. Login requests save the token and user id; create requests save the new ids; the task update saves the new version. Folder 7 starts with a request that switches `actingAs` to bob (bob is the assignee, so he has notifications) and ends with one that switches back to alice. Folder 8 holds the destructive requests (delete task, change role, remove member, delete project, logout) so the other folders can run in order without breaking each other |
 
 ---
 
@@ -408,7 +416,12 @@ Methods: constructor `Task(project, title, creator)`, getters for all fields, se
 
 **`comment/entity/TaskComment.java`**: table `task_comments`. Fields: `id`, `task` (lazy, `task_id`), `author` (lazy, `author_id`), `body` (text), `createdAt` (set by `@PrePersist onCreate()`). Constructor `TaskComment(task, author, body)` plus getters. Comments cannot be edited.
 
-**`comment/repository/TaskCommentRepository.java`**: `findByTaskIdOrderByCreatedAtAsc(taskId)` lists a task's comments oldest first.
+**`comment/repository/TaskCommentRepository.java`**:
+
+| Method | Meaning |
+|---|---|
+| `findByTaskIdOrderByCreatedAtAsc(taskId)` | A task's comments oldest first, as a plain list (Milestone 2) |
+| `findByTaskId(taskId, Pageable)` | One page of a task's comments. `@EntityGraph(attributePaths = "author")` loads each author in the same query instead of one extra query per comment (Milestone 5) |
 
 ### Activity feature
 
@@ -416,7 +429,7 @@ Methods: constructor `Task(project, title, creator)`, getters for all fields, se
 
 **`activity/entity/TaskActivity.java`**: table `task_activity`, an append-only audit entry. Fields: `id`, `project` (required), `task` (optional), `actor` (the user who did it), `action`, `details` (short text, max 500) and `createdAt`. Constructor `TaskActivity(project, task, actor, action, details)` and getters only.
 
-**`activity/repository/TaskActivityRepository.java`**: `findByTaskId(taskId, Pageable)` returns a page of a task's history.
+**`activity/repository/TaskActivityRepository.java`**: `findByTaskId(taskId, Pageable)` returns a page of a task's history. Since Milestone 5 it has `@EntityGraph(attributePaths = "actor")`, so each actor is loaded in the same query (no N+1).
 
 ### Notification feature
 
@@ -439,6 +452,7 @@ Methods: constructor `Task(project, title, creator)`, getters for all fields, se
 | Method | Meaning |
 |---|---|
 | `findByRecipientId(recipientId, Pageable)` | One page of a user's notifications |
+| `findByRecipientIdAndReadAtIsNull(recipientId, Pageable)` | One page of only the unread ones (Milestone 5) |
 | `countByRecipientIdAndReadAtIsNull(recipientId)` | Number of unread notifications for a user |
 
 ### Cross-cutting code (Milestone 3)
@@ -462,7 +476,7 @@ Methods: constructor `Task(project, title, creator)`, getters for all fields, se
 | Any Spring `ErrorResponse` with a 4xx status (unknown path 404, wrong method 405, ...) | Keeps its status |
 | Anything else | 500 "An unexpected error occurred"; the stack trace is logged only |
 
-**`common/web/PageRequests.java`**: `of(page, size, sort, allowedSortFields)` turns query parameters into a `Pageable`. Rejects `page < 0`, `size` outside 1 to 100 (`MAX_SIZE`), a sort field not in the whitelist and a direction other than `asc`/`desc` (all 400). Always adds `id` ascending as a tie-breaker so paging is stable.
+**`common/web/PageRequests.java`**: `of(page, size, sort, allowedSortFields)` turns query parameters into a `Pageable`. Rejects `page < 0`, `size` outside 1 to 100 (`MAX_SIZE`), a sort field not in the whitelist and a direction other than `asc`/`desc` (all 400). Always adds `id` as a tie-breaker, in the same direction as the main sort, so paging is stable and "newest first" stays correct when rows share a timestamp.
 
 **`common/web/PageResponse.java`**: record `(content, page, size, totalElements, totalPages)` with `from(Page)`. Used instead of returning Spring's `PageImpl`, so the JSON shape is stable.
 
@@ -526,10 +540,10 @@ Services hold the business rules. They take the acting user's id as a parameter 
 
 | Method | Meaning |
 |---|---|
-| `create(userId, projectId, request)` | Needs a writer role. Status starts as TODO. Assignee must be a non-viewer member |
+| `create(userId, projectId, request)` | Needs a writer role. Status starts as TODO. Assignee must be a non-viewer member. Records `TASK_CREATED` (and `TASK_ASSIGNED` plus a notification when assigned) |
 | `list(userId, projectId, filter, pageable)` | Membership required; rejects `dueFrom` after `dueTo`; runs the specification search and maps to a `PageResponse` |
 | `get(userId, taskId)` | Non-members get 404 "Task not found" |
-| `update(userId, taskId, request)` | Needs a writer role. Order of checks: membership, role, then version (409 if it differs from the stored version), then argument rules (400 for conflicting or empty fields). Applies only non-null fields, then `saveAndFlush` so the response shows the new version |
+| `update(userId, taskId, request)` | Needs a writer role. Order of checks: membership, role, then version (409 if it differs from the stored version), then argument rules (400 for conflicting or empty fields). Applies only non-null fields, then `saveAndFlush` so the response shows the new version. Afterwards `recordChanges` writes one history entry per real change (status, priority, assignee) and creates notifications for status changes and new assignees |
 | `delete(userId, taskId)` | OWNER and ADMIN can delete any task; a MEMBER only tasks they created; VIEWER never |
 
 ### Controllers (Milestone 3)
@@ -607,6 +621,66 @@ How it works: `POST /auth/login` checks the BCrypt hash and returns a signed JWT
 #### Removed in Milestone 4
 
 `security/HeaderCurrentUserProvider.java` (the temporary `X-User-Id` header login) and `docs/dev-seed.sql`.
+
+### Comments, activity history and notifications (Milestone 5)
+
+How it fits together: `TaskService` and `CommentService` change the data and, inside the same transaction, call `ActivityService.record(...)` (history) and `NotificationService` (notifications). The read endpoints list them. No database migration was needed: the tables came with Milestone 2.
+
+**`common/text/Texts.java`**: `truncate(text, max)` shortens text to `max` characters and ends it with `...` when something was cut. Used for activity details, comment previews and notification messages so they always fit their column.
+
+**`task/service/TaskAccessService.java`**: `require(taskId, userId)` loads a task and checks the caller belongs to its project; a missing task and a non-member both give 404 "Task not found". Returns `TaskAccess(task, member)`, the task plus the caller's membership (which holds their user and project role). Used by the comment and activity services.
+
+**Changes to `TaskService`**: the constructor now also takes `ActivityService` and `NotificationService`. `create` records `TASK_CREATED` (and `TASK_ASSIGNED` plus a notification if an assignee was given). `update` remembers the old status, priority and assignee id, saves, and then `recordChanges(...)` compares old and new values so only real changes create history; a status change notifies, a new assignee is notified, a priority change only records history. `idOf(user)` returns a user's id or null.
+
+#### `comment/`
+
+| File | Contents |
+|---|---|
+| `dto/CreateCommentRequest` | `body` (not blank, max 5000) |
+| `dto/CommentResponse` | `id`, `taskId`, `author` (`UserSummary`), `body`, `createdAt`. `from(TaskComment)` |
+| `service/CommentService` | `add(userId, taskId, request)`: any project member, including VIEWER, may comment. Saves the trimmed comment, records `COMMENT_ADDED` (details: first 100 characters, `ACTIVITY_PREVIEW_LENGTH`) and calls `notifications.commentAdded`. `list(userId, taskId, pageable)`: one page, membership required |
+| `controller/CommentController` | `POST /api/v1/tasks/{taskId}/comments` (201); `GET` with `page`, `size`, always oldest first |
+
+#### `activity/`
+
+| File | Contents |
+|---|---|
+| `dto/ActivityResponse` | `id`, `taskId`, `projectId`, `actor` (`UserSummary`), `action`, `details`, `createdAt`. `from(TaskActivity)` |
+| `service/ActivityService` | `record(task, actor, action, details)`: saves one history row; `@Transactional(propagation = MANDATORY)` means it must be called inside an existing transaction, so history is committed or rolled back together with the change it describes; details are cut to 500 characters. `list(userId, taskId, pageable)`: one page, membership required |
+| `controller/ActivityController` | `GET /api/v1/tasks/{taskId}/activity` with `page`, `size`, always newest first |
+
+What is recorded:
+
+| Action | When | Details |
+|---|---|---|
+| `TASK_CREATED` | Task created | The title |
+| `TASK_ASSIGNED` | Assignee set, changed or removed | `Assigned to <username>` or `Unassigned` |
+| `STATUS_CHANGED` | Status really changes | `TODO -> IN_PROGRESS` |
+| `PRIORITY_CHANGED` | Priority really changes | `MEDIUM -> HIGH` |
+| `COMMENT_ADDED` | Comment added | First 100 characters of the comment |
+
+#### `notification/`
+
+| File | Contents |
+|---|---|
+| `dto/NotificationResponse` | `id`, `taskId` (null if the task was deleted), `type`, `message`, `read`, `readAt`, `createdAt` |
+| `dto/UnreadCountResponse` | `unreadCount` |
+| `controller/NotificationController` | `GET /api/v1/notifications` (`unreadOnly`, `page`, `size`; newest first), `GET /unread-count`, `PATCH /{notificationId}/read` |
+
+`service/NotificationService` methods:
+
+| Method | Meaning |
+|---|---|
+| `taskAssigned(task, actor, assignee)` | Notifies the new assignee, unless they assigned the task to themselves |
+| `statusChanged(task, actor, from, to)` | Notifies the task's assignee and creator (message: `<actor> changed "<title>" from X to Y`) |
+| `commentAdded(task, actor)` | Notifies the task's assignee and creator |
+| `list(userId, unreadOnly, pageable)` | The caller's own notifications as a page |
+| `markRead(userId, notificationId)` | Marks the caller's notification read. Someone else's or a missing one gives 404. Calling twice keeps the first `readAt` (idempotent) |
+| `unreadCount(userId)` | Number of unread notifications |
+| `recipients(task, actor)` (private) | Assignee and creator, without duplicates, without the actor, and only people who are still project members |
+| `save(...)` (private) | Creates the `Notification` row, shortening the message to 500 characters |
+
+In Milestone 5 the create methods run inside the request's transaction. Milestone 6 moves them to a background step after the transaction commits.
 
 ---
 
@@ -693,6 +767,13 @@ Repositories are mocked, so only the business rules are tested.
 | `memberCannotDeleteSomeoneElsesTask` | A MEMBER deleting another user's task gets 403 |
 | `creatorMemberCanDeleteOwnTask` | A MEMBER can delete a task they created |
 | `adminCanDeleteAnyTask` | An ADMIN can delete any task |
+| `createRecordsTheCreationInTheHistory` | Creating a task records `TASK_CREATED` with the trimmed title and sends no notification |
+| `createWithAssigneeRecordsAssignmentAndNotifiesTheAssignee` | Creating with an assignee records `TASK_ASSIGNED` and calls `taskAssigned` |
+| `statusChangeIsRecordedAndNotified` | A status change records `TODO -> IN_PROGRESS` and calls `statusChanged` |
+| `priorityChangeIsRecordedButDoesNotNotify` | A priority change records `MEDIUM -> HIGH` and sends no notification |
+| `settingTheSameStatusAgainWritesNothingToTheHistory` | Sending the current status records nothing |
+
+(From Milestone 5 the test creates `TaskService` with mocked `ActivityService` and `NotificationService`.)
 
 ### `api/ProjectTaskApiTest.java` (integration test)
 
@@ -746,6 +827,49 @@ Runs through the real security filter chain and PostgreSQL; rolled back after ea
 | `logoutRevokesOnlyTheTokenThatWasUsed` | After logout that token gives 401; another token of the same user still works |
 | `adminEndpointRequiresTheAdminRole` | USER gets 403, ADMIN gets 200, no token gets 401 |
 | `onlyTheHealthEndpointIsPublic` | Health works without a token; other actuator paths need a token and are not exposed anyway |
+
+### `notification/service/NotificationServiceTest.java` (unit test, Mockito)
+
+| Test | What it checks |
+|---|---|
+| `statusChangeNotifiesAssigneeAndCreatorButNotTheActor` | Two notifications, to the assignee and the creator, with the right type and message |
+| `actorIsNeverNotifiedAboutTheirOwnAction` | If the actor is the only related person, nothing is saved |
+| `aCreatorWhoLeftTheProjectIsSkipped` | Only people who are still project members receive notifications |
+| `assigningATaskToYourselfCreatesNothing` | No self-notification |
+| `assigneeReceivesAnAssignmentNotification` | One `TASK_ASSIGNED` notification to the assignee |
+| `markReadRejectsSomeoneElsesNotification` | 404 for another user's notification |
+| `markReadKeepsTheFirstReadTimeWhenCalledTwice` | Marking read twice does not change `readAt` |
+
+### `comment/service/CommentServiceTest.java` (unit test, Mockito)
+
+| Test | What it checks |
+|---|---|
+| `aViewerCanComment` | A VIEWER's comment is saved, trimmed, recorded in the history and notified |
+| `aNonMemberGetsNotFoundAndNothingIsSaved` | 404 and nothing saved |
+| `longCommentsAreShortenedInTheHistory` | A 300-character comment becomes a 100-character preview ending in `...` |
+
+### `persistence/CollaborationRepositoryTest.java` (repository test)
+
+| Test | What it checks |
+|---|---|
+| `commentsArePagedOldestFirstWithTheirAuthors` | Paging and ordering of comments; authors are available |
+| `commentsOfOtherTasksAreNotReturned` | Comments are filtered by task |
+| `activityIsReturnedNewestFirst` | History order with the id tie-breaker |
+| `unreadFilterExcludesReadNotifications` | `findByRecipientIdAndReadAtIsNull` only returns unread ones |
+
+### `api/CollaborationApiTest.java` (integration test)
+
+Same setup as `ProjectTaskApiTest` (real HTTP layer, security, PostgreSQL, rolled back after each test, four users: owner, member, viewer, outsider). `expectUnread(user, n)` asserts a user's unread count.
+
+| Test | What it checks |
+|---|---|
+| `everyMemberCanCommentIncludingViewersButOutsidersCannot` | Viewer can comment; members can read; outsiders get 404 |
+| `invalidCommentsAreRejected` | Blank and over-long bodies give 400; unknown task gives 404 |
+| `commentsAreListedOldestFirstAndPaged` | Order and paging of comments |
+| `activityRecordsTheTaskLifecycleNewestFirst` | Five history entries with the right details and newest first; a no-op update adds nothing |
+| `outsidersCannotReadActivity` | 404 for non-members |
+| `notificationsFollowTheRecipientRulesAndStayPrivate` | Full scenario: who is notified for assignment, status change and comment; newest first; marking read (and not someone else's); unread count and `unreadOnly` filter |
+| `notificationEndpointsRequireAToken` | 401 without a token |
 
 ---
 
@@ -807,3 +931,8 @@ Runs through the real security filter chain and PostgreSQL; rolled back after ea
 | `@ConfigurationProperties` | Binds settings such as `app.jwt.*` to a typed class and can validate them at startup |
 | `@AuthenticationPrincipal` | Injects the logged-in principal (here the `Jwt`) into a controller method |
 | Timing attack | Learning secrets from response time; login compares against a dummy hash for unknown emails so both cases take about the same time |
+| `Propagation.MANDATORY` | The method must be called inside an existing transaction (it throws otherwise). Used by `ActivityService.record` so a history row can never be saved without its change |
+| Activity log / audit trail | An append-only record of who did what and when, never edited, used to explain how data reached its current state |
+| Idempotent | Doing it twice has the same effect as once (marking a notification read twice keeps the first read time) |
+| Tie-breaker sort | A second sort column (`id`) that makes ordering and paging deterministic when many rows share the same value |
+| In-app notification | A row in the database that the user fetches through the API, as opposed to an email or push message |

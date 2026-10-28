@@ -1,4 +1,4 @@
-# AsyncFlow API (Milestone 4)
+# AsyncFlow API (Milestone 5)
 
 Base path: `/api/v1`. All bodies are JSON. Dates are ISO (`2026-11-30`), timestamps are UTC (`2026-11-30T10:15:30Z`).
 
@@ -68,6 +68,7 @@ UPDATE users SET role = 'ADMIN' WHERE email = 'you@example.com';
 | Add / change / remove members | yes | yes (cannot grant, change or remove ADMIN) | no (may remove themselves) | no (may remove themselves) |
 | Create and edit tasks, assign tasks | yes | yes | yes | no |
 | Delete tasks | any | any | only tasks they created | no |
+| Read and add comments, read task history | yes | yes | yes | yes |
 
 Rules:
 - The OWNER role is created with the project; it cannot be granted, changed or removed.
@@ -123,6 +124,59 @@ tasks without a due date never match a due-date filter), `page` (default 0), `si
 **Updating a task (optimistic locking):** send the `version` you last read. If someone changed the task since, the
 response is `409`; reload the task and retry. A successful update returns the incremented version. A null field means
 "no change"; to remove the assignee or due date send `clearAssignee: true` or `clearDueDate: true`.
+
+## Comments
+
+| Method and path | Body | Success | Notes |
+|---|---|---|---|
+| `POST /tasks/{taskId}/comments` | `{body}` | 201 `CommentResponse` | Any project member, including VIEWER. Non-members: 404 |
+| `GET /tasks/{taskId}/comments?page&size` | | 200 `PageResponse<CommentResponse>` | Oldest first |
+
+`CommentResponse`: `id, taskId, author{id,username}, body, createdAt`. The body is trimmed, must not be blank and is at most 5000
+characters. Comments cannot be edited or deleted in this phase (they disappear when their task is deleted).
+
+## Activity history
+
+`GET /tasks/{taskId}/activity?page&size` returns the task's history, newest first, for any project member (non-members: 404).
+
+`ActivityResponse`: `id, taskId, projectId, actor{id,username}, action, details, createdAt`.
+
+| `action` | Recorded when | `details` |
+|---|---|---|
+| `TASK_CREATED` | A task is created | The task title |
+| `TASK_ASSIGNED` | The assignee is set, changed or removed | `Assigned to <username>` or `Unassigned` |
+| `STATUS_CHANGED` | The status really changes | `TODO -> IN_PROGRESS` |
+| `PRIORITY_CHANGED` | The priority really changes | `MEDIUM -> HIGH` |
+| `COMMENT_ADDED` | A comment is added | The first 100 characters of the comment |
+
+Only real changes are recorded: sending the current value again writes nothing. The entry is saved in the same database
+transaction as the change, so history and data can never disagree. Deleting a task deletes its history.
+
+## Notifications
+
+All three endpoints only ever show the caller's own notifications.
+
+| Method and path | Success | Notes |
+|---|---|---|
+| `GET /notifications?unreadOnly=false&page&size` | 200 `PageResponse<NotificationResponse>` | Newest first; `unreadOnly=true` hides read ones |
+| `PATCH /notifications/{notificationId}/read` | 200 `NotificationResponse` | Marking twice is fine and keeps the first read time. Someone else's notification: 404 |
+| `GET /notifications/unread-count` | 200 `{"unreadCount": 3}` | |
+
+`NotificationResponse`: `id, taskId (null if the task was deleted), type, message, read, readAt, createdAt`.
+
+Who is notified:
+
+| Event | `type` | Recipients |
+|---|---|---|
+| A task is assigned (on create or update) | `TASK_ASSIGNED` | The new assignee |
+| A task's status changes | `TASK_STATUS_CHANGED` | The task's assignee and creator |
+| A comment is added | `COMMENT_ADDED` | The task's assignee and creator |
+
+You are never notified about your own actions, and a person who has left the project no longer receives its notifications.
+Priority changes do not create notifications.
+
+Notifications are currently created during the request that causes them (inside the same transaction). Milestone 6 moves
+that work to the background after the transaction commits, without changing these endpoints.
 
 ## Errors
 

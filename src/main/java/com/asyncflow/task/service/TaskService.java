@@ -1,7 +1,10 @@
 package com.asyncflow.task.service;
 
+import com.asyncflow.activity.entity.ActivityAction;
+import com.asyncflow.activity.service.ActivityService;
 import com.asyncflow.common.exception.ApiException;
 import com.asyncflow.common.web.PageResponse;
+import com.asyncflow.notification.service.NotificationService;
 import com.asyncflow.project.entity.ProjectMember;
 import com.asyncflow.project.entity.ProjectRole;
 import com.asyncflow.project.repository.ProjectMemberRepository;
@@ -11,9 +14,12 @@ import com.asyncflow.task.dto.TaskFilter;
 import com.asyncflow.task.dto.TaskResponse;
 import com.asyncflow.task.dto.UpdateTaskRequest;
 import com.asyncflow.task.entity.Task;
+import com.asyncflow.task.entity.TaskPriority;
+import com.asyncflow.task.entity.TaskStatus;
 import com.asyncflow.task.repository.TaskRepository;
 import com.asyncflow.task.repository.TaskSpecifications;
 import com.asyncflow.user.entity.User;
+import java.util.Objects;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -22,6 +28,8 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Task rules: every project member can read. OWNER, ADMIN and MEMBER can create and edit.
  * VIEWER is read-only. Delete: OWNER/ADMIN any task, MEMBER only tasks they created.
+ * Every real change is written to the activity history in the same transaction, and
+ * assignments and status changes create notifications.
  */
 @Service
 public class TaskService {
@@ -32,26 +40,40 @@ public class TaskService {
     private final TaskRepository tasks;
     private final ProjectMemberRepository members;
     private final ProjectAccessService access;
+    private final ActivityService activity;
+    private final NotificationService notifications;
 
-    public TaskService(TaskRepository tasks, ProjectMemberRepository members, ProjectAccessService access) {
+    public TaskService(TaskRepository tasks, ProjectMemberRepository members, ProjectAccessService access,
+                       ActivityService activity, NotificationService notifications) {
         this.tasks = tasks;
         this.members = members;
         this.access = access;
+        this.activity = activity;
+        this.notifications = notifications;
     }
 
     @Transactional
     public TaskResponse create(Long userId, Long projectId, CreateTaskRequest request) {
         ProjectMember actor = access.requireRole(projectId, userId, WRITERS);
-        Task task = new Task(actor.getProject(), request.title().trim(), actor.getUser());
+        User actorUser = actor.getUser();
+        Task task = new Task(actor.getProject(), request.title().trim(), actorUser);
         task.setDescription(request.description());
         if (request.priority() != null) {
             task.setPriority(request.priority());
         }
+        User assignee = null;
         if (request.assigneeId() != null) {
-            task.setAssignee(resolveAssignee(projectId, request.assigneeId()));
+            assignee = resolveAssignee(projectId, request.assigneeId());
+            task.setAssignee(assignee);
         }
         task.setDueDate(request.dueDate());
         tasks.save(task);
+
+        activity.record(task, actorUser, ActivityAction.TASK_CREATED, task.getTitle());
+        if (assignee != null) {
+            activity.record(task, actorUser, ActivityAction.TASK_ASSIGNED, "Assigned to " + assignee.getUsername());
+            notifications.taskAssigned(task, actorUser, assignee);
+        }
         return TaskResponse.from(task);
     }
 
@@ -100,6 +122,11 @@ public class TaskService {
             throw ApiException.badRequest("No fields to update");
         }
 
+        // Remember the old values so only real changes are written to the history.
+        TaskStatus oldStatus = task.getStatus();
+        TaskPriority oldPriority = task.getPriority();
+        Long oldAssigneeId = idOf(task.getAssignee());
+
         if (request.title() != null) {
             task.setTitle(request.title().trim());
         }
@@ -123,6 +150,8 @@ public class TaskService {
             task.setDueDate(request.dueDate());
         }
         tasks.saveAndFlush(task); // flush now so the response carries the new version and updatedAt
+
+        recordChanges(task, actor.getUser(), oldStatus, oldPriority, oldAssigneeId);
         return TaskResponse.from(task);
     }
 
@@ -135,7 +164,30 @@ public class TaskService {
         if (!manager && !creatorMember) {
             throw ApiException.forbidden("Only project owners/admins or the task's creator can delete this task");
         }
-        tasks.delete(task);
+        tasks.delete(task); // the database also deletes its comments and history; notifications are kept
+    }
+
+    private void recordChanges(Task task, User actor, TaskStatus oldStatus, TaskPriority oldPriority, Long oldAssigneeId) {
+        if (task.getStatus() != oldStatus) {
+            activity.record(task, actor, ActivityAction.STATUS_CHANGED, oldStatus + " -> " + task.getStatus());
+            notifications.statusChanged(task, actor, oldStatus, task.getStatus());
+        }
+        if (task.getPriority() != oldPriority) {
+            activity.record(task, actor, ActivityAction.PRIORITY_CHANGED, oldPriority + " -> " + task.getPriority());
+        }
+        User assignee = task.getAssignee();
+        if (!Objects.equals(oldAssigneeId, idOf(assignee))) {
+            if (assignee == null) {
+                activity.record(task, actor, ActivityAction.TASK_ASSIGNED, "Unassigned");
+            } else {
+                activity.record(task, actor, ActivityAction.TASK_ASSIGNED, "Assigned to " + assignee.getUsername());
+                notifications.taskAssigned(task, actor, assignee);
+            }
+        }
+    }
+
+    private static Long idOf(User user) {
+        return user == null ? null : user.getId();
     }
 
     private Task loadTask(Long taskId) {

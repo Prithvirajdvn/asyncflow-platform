@@ -36,7 +36,8 @@ public final class PageRequests {
                 throw ApiException.badRequest("Sort direction must be 'asc' or 'desc'");
             }
         }
-        // The id tie-breaker keeps page boundaries stable when many rows share the same sort value.
-        return PageRequest.of(page, size, Sort.by(direction, field).and(Sort.by(Sort.Direction.ASC, "id")));
+        // The id tie-breaker (same direction as the main sort) keeps page boundaries stable
+        // and keeps "newest first" correct when rows share the same timestamp.
+        return PageRequest.of(page, size, Sort.by(direction, field).and(Sort.by(direction, "id")));
     }
 }
