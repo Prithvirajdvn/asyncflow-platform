@@ -153,7 +153,7 @@ class TaskServiceTest {
         assertThatThrownBy(() -> service.delete(3L, TASK_ID))
                 .isInstanceOf(ApiException.class)
                 .hasFieldOrPropertyWithValue("status", HttpStatus.FORBIDDEN);
-        verify(tasks, never()).delete(any());
+        verify(tasks, never()).delete(any(Task.class));
     }
 
     @Test
