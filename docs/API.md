@@ -1,6 +1,33 @@
-# AsyncFlow API (Milestone 5)
+# AsyncFlow API
 
 Base path: `/api/v1`. All bodies are JSON. Dates are ISO (`2026-11-30`), timestamps are UTC (`2026-11-30T10:15:30Z`).
+
+## Endpoint index
+
+| Method | Path | Who can call it |
+|---|---|---|
+| POST | `/auth/register` | Anyone |
+| POST | `/auth/login` | Anyone |
+| POST | `/auth/logout` | Logged-in user |
+| GET | `/auth/me` | Logged-in user |
+| GET | `/admin/users` | Global `ADMIN` |
+| POST, GET | `/projects` | Logged-in user (GET lists only their projects) |
+| GET | `/projects/{projectId}` | Project member |
+| PATCH, DELETE | `/projects/{projectId}` | Project `OWNER` |
+| GET | `/projects/{projectId}/members` | Project member |
+| POST | `/projects/{projectId}/members` | `OWNER`, `ADMIN` |
+| PATCH | `/projects/{projectId}/members/{userId}` | `OWNER`, `ADMIN` |
+| DELETE | `/projects/{projectId}/members/{userId}` | `OWNER`, `ADMIN`; any member may remove themselves |
+| POST | `/projects/{projectId}/tasks` | `OWNER`, `ADMIN`, `MEMBER` |
+| GET | `/projects/{projectId}/tasks` | Project member |
+| GET | `/tasks/{taskId}` | Project member |
+| PATCH | `/tasks/{taskId}` | `OWNER`, `ADMIN`, `MEMBER` |
+| DELETE | `/tasks/{taskId}` | `OWNER`, `ADMIN`; `MEMBER` only their own tasks |
+| POST, GET | `/tasks/{taskId}/comments` | Project member (including `VIEWER`) |
+| GET | `/tasks/{taskId}/activity` | Project member |
+| GET | `/notifications`, `/notifications/unread-count` | Logged-in user (own notifications only) |
+| PATCH | `/notifications/{notificationId}/read` | Owner of that notification |
+| GET | `/actuator/health` (outside `/api/v1`) | Anyone; only `UP` or `DOWN`, no details |
 
 ## Authentication
 
@@ -175,8 +202,17 @@ Who is notified:
 You are never notified about your own actions, and a person who has left the project no longer receives its notifications.
 Priority changes do not create notifications.
 
-Notifications are currently created during the request that causes them (inside the same transaction). Milestone 6 moves
-that work to the background after the transaction commits, without changing these endpoints.
+Notifications are created in the background, **after** the transaction that caused them has committed (design and limits in
+`docs/ASYNC_PROCESSING.md`). The response does not wait for them, so a notification normally appears within milliseconds but
+not necessarily before the response arrives. Background work is held in memory: if the application crashes or restarts at the
+wrong moment, or the work queue is full, that notification is lost (and logged). History and task data are never affected;
+the activity entry is always saved together with the change.
+
+## Tracing requests
+
+Every response carries an `X-Correlation-Id` header. You may send your own on a request (1 to 64 characters: letters, digits,
+`.`, `_`, `-`; anything else is replaced by a generated id). The id appears in every log line of that request, including the
+background notification work it triggers, so one request can be followed through the logs.
 
 ## Errors
 
@@ -201,5 +237,7 @@ Every error has the same shape:
 | 401 | Missing, invalid, expired or revoked token; wrong login credentials. The message is deliberately generic |
 | 403 | Authenticated, but not allowed (project role too low, or not a global ADMIN) |
 | 404 | Not found, or not a member of that project |
+| 405 | The path exists but not for that HTTP method |
+| 415 | The body is not JSON (wrong `Content-Type`) |
 | 409 | Stale task version, duplicate member/email/username, or data conflict |
 | 500 | Unexpected error (details are logged, never returned) |

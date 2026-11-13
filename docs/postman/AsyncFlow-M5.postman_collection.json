@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "AsyncFlow (Milestone 5)",
-    "description": "Run '0. Setup' once, then folders 1 to 8 in order (right-click the collection > Run). Folder 7 switches to bob and back for you; folder 8 contains the destructive requests, so run it last. Set the collection variable 'actingAs' (alice, bob, carol) to choose who calls. Tokens expire (see JWT_ACCESS_TOKEN_TTL): run the Login requests again when you get 401.",
+    "description": "Run '0. Setup' once, then folders 1 to 8 in order (right-click the collection > Run). Folder 7 switches to bob and back for you; folder 8 contains the destructive requests, so run it last. Set the collection variable 'actingAs' (alice, bob, carol) to choose who calls. Tokens expire (see JWT_ACCESS_TOKEN_TTL): run the Login requests again when you get 401. Notifications are created in the background right after the request that causes them, so they can appear a fraction of a second later.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [

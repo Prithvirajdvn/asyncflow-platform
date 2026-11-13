@@ -2,8 +2,8 @@ package com.asyncflow.security;
 
 /**
  * Tells the rest of the application who is calling. Controllers and services depend only on this
- * interface, so Milestone 4 can replace the temporary implementation with JWT authentication
- * without touching them.
+ * interface, so how the caller is identified (a JWT from this application today, an OIDC provider such as
+ * Keycloak or Entra ID later) can change without touching them.
  */
 public interface CurrentUserProvider {
 

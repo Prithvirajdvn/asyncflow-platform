@@ -150,56 +150,8 @@ class CollaborationApiTest {
 
     // ---------- notifications ----------
 
-    @Test
-    void notificationsFollowTheRecipientRulesAndStayPrivate() throws Exception {
-        long projectId = createProject();
-        addMember(projectId, member, "MEMBER");
-        addMember(projectId, viewer, "VIEWER");
-
-        // owner creates a task assigned to member: only member is notified
-        long taskId = createTask(projectId, Map.of("title", "Task", "assigneeId", member.getId()));
-        expectUnread(member, 1);
-        expectUnread(owner, 0);
-        expectUnread(viewer, 0);
-
-        // member completes it: creator (owner) is notified, the actor (member) is not
-        call(patch("/api/v1/tasks/" + taskId), member, Map.of("version", 0, "status", "COMPLETED"))
-                .andExpect(status().isOk());
-        expectUnread(owner, 1);
-        expectUnread(member, 1);
-
-        // viewer comments: assignee (member) and creator (owner) are notified
-        call(post("/api/v1/tasks/" + taskId + "/comments"), viewer, Map.of("body", "Nice work"))
-                .andExpect(status().isCreated());
-        expectUnread(member, 2);
-        expectUnread(owner, 2);
-        expectUnread(viewer, 0);
-        expectUnread(outsider, 0);
-
-        // member sees newest first
-        String json = call(get("/api/v1/notifications"), member, null)
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.totalElements").value(2))
-                .andExpect(jsonPath("$.content[0].type").value("COMMENT_ADDED"))
-                .andExpect(jsonPath("$.content[0].read").value(false))
-                .andExpect(jsonPath("$.content[1].type").value("TASK_ASSIGNED"))
-                .andReturn().getResponse().getContentAsString();
-        long newestId = objectMapper.readTree(json).get("content").get(0).get("id").asLong();
-
-        // someone else cannot touch it; the owner can mark their own
-        call(patch("/api/v1/notifications/" + newestId + "/read"), owner, null).andExpect(status().isNotFound());
-        call(patch("/api/v1/notifications/" + newestId + "/read"), member, null)
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.read").value(true));
-        call(patch("/api/v1/notifications/" + newestId + "/read"), member, null).andExpect(status().isOk());
-
-        expectUnread(member, 1);
-        call(get("/api/v1/notifications?unreadOnly=true"), member, null)
-                .andExpect(jsonPath("$.totalElements").value(1))
-                .andExpect(jsonPath("$.content[0].type").value("TASK_ASSIGNED"));
-        call(get("/api/v1/notifications"), outsider, null)
-                .andExpect(jsonPath("$.totalElements").value(0));
-    }
+    // The notification scenarios live in AsyncNotificationTest: notifications are created in the background after
+    // the transaction commits, and this class never commits (every test is rolled back).
 
     @Test
     void notificationEndpointsRequireAToken() throws Exception {
@@ -209,12 +161,6 @@ class CollaborationApiTest {
     }
 
     // ---------- helpers ----------
-
-    private void expectUnread(User user, int expected) throws Exception {
-        call(get("/api/v1/notifications/unread-count"), user, null)
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.unreadCount").value(expected));
-    }
 
     private User saveUser(String name) {
         return userRepository.save(new User(name + "@example.com", name, "$2a$10$hash", Role.USER));

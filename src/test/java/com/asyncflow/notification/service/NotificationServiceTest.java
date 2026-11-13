@@ -2,9 +2,6 @@ package com.asyncflow.notification.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -12,14 +9,13 @@ import com.asyncflow.common.exception.ApiException;
 import com.asyncflow.notification.dto.NotificationResponse;
 import com.asyncflow.notification.entity.Notification;
 import com.asyncflow.notification.entity.NotificationType;
+import com.asyncflow.notification.event.TaskNotificationEvent;
 import com.asyncflow.notification.repository.NotificationRepository;
 import com.asyncflow.project.entity.Project;
-import com.asyncflow.project.repository.ProjectMemberRepository;
 import com.asyncflow.task.entity.Task;
 import com.asyncflow.task.entity.TaskStatus;
 import com.asyncflow.user.entity.Role;
 import com.asyncflow.user.entity.User;
-import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -27,94 +23,75 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 class NotificationServiceTest {
 
-    private static final long PROJECT_ID = 1L;
-
     @Mock
     private NotificationRepository notifications;
     @Mock
-    private ProjectMemberRepository members;
+    private ApplicationEventPublisher events;
 
     private NotificationService service;
     private Project project;
 
     @BeforeEach
     void setUp() {
-        service = new NotificationService(notifications, members);
+        service = new NotificationService(notifications, events);
         project = new Project("Project", null, user(99, "owner"));
-        ReflectionTestUtils.setField(project, "id", PROJECT_ID);
+        ReflectionTestUtils.setField(project, "id", 1L);
     }
 
     @Test
-    void statusChangeNotifiesAssigneeAndCreatorButNotTheActor() {
+    void taskAssignedPublishesAnEventWithPlainIdsAndNothingIsSavedYet() {
         User actor = user(1, "actor");
         User assignee = user(2, "assignee");
-        User creator = user(3, "creator");
-        Task task = task(creator, assignee);
-        when(members.existsByProjectIdAndUserId(PROJECT_ID, 2L)).thenReturn(true);
-        when(members.existsByProjectIdAndUserId(PROJECT_ID, 3L)).thenReturn(true);
+        Task task = task(user(3, "creator"), assignee);
+
+        service.taskAssigned(task, actor, assignee);
+
+        TaskNotificationEvent event = publishedEvent();
+        assertThat(event.type()).isEqualTo(NotificationType.TASK_ASSIGNED);
+        assertThat(event.taskId()).isEqualTo(5L);
+        assertThat(event.taskTitle()).isEqualTo("Fix bug");
+        assertThat(event.projectId()).isEqualTo(1L);
+        assertThat(event.actorId()).isEqualTo(1L);
+        assertThat(event.actorUsername()).isEqualTo("actor");
+        assertThat(event.assigneeId()).isEqualTo(2L);
+        assertThat(event.creatorId()).isEqualTo(3L);
+        verifyNoNotificationRowWasSaved();
+    }
+
+    @Test
+    void statusChangedPublishesAnEventWithBothStatuses() {
+        User actor = user(1, "actor");
+        Task task = task(user(3, "creator"), user(2, "assignee"));
 
         service.statusChanged(task, actor, TaskStatus.TODO, TaskStatus.COMPLETED);
 
-        List<Notification> saved = captureSaved(2);
-        assertThat(saved).extracting(n -> n.getRecipient().getId()).containsExactlyInAnyOrder(2L, 3L);
-        assertThat(saved).allSatisfy(n -> {
-            assertThat(n.getType()).isEqualTo(NotificationType.TASK_STATUS_CHANGED);
-            assertThat(n.getMessage()).contains("actor", "Fix bug", "TODO", "COMPLETED");
-        });
+        TaskNotificationEvent event = publishedEvent();
+        assertThat(event.type()).isEqualTo(NotificationType.TASK_STATUS_CHANGED);
+        assertThat(event.fromStatus()).isEqualTo(TaskStatus.TODO);
+        assertThat(event.toStatus()).isEqualTo(TaskStatus.COMPLETED);
+        assertThat(event.assigneeId()).isEqualTo(2L);
+        verifyNoNotificationRowWasSaved();
     }
 
     @Test
-    void actorIsNeverNotifiedAboutTheirOwnAction() {
+    void commentAddedPublishesAnEventForTheTask() {
         User actor = user(1, "actor");
-        Task task = task(actor, actor);
+        Task task = task(user(3, "creator"), null);
 
         service.commentAdded(task, actor);
 
-        verify(notifications, never()).save(any());
-    }
-
-    @Test
-    void aCreatorWhoLeftTheProjectIsSkipped() {
-        User actor = user(1, "actor");
-        User assignee = user(2, "assignee");
-        User creator = user(3, "creator");
-        Task task = task(creator, assignee);
-        when(members.existsByProjectIdAndUserId(PROJECT_ID, 2L)).thenReturn(true);
-        when(members.existsByProjectIdAndUserId(PROJECT_ID, 3L)).thenReturn(false);
-
-        service.commentAdded(task, actor);
-
-        List<Notification> saved = captureSaved(1);
-        assertThat(saved.get(0).getRecipient().getId()).isEqualTo(2L);
-        assertThat(saved.get(0).getType()).isEqualTo(NotificationType.COMMENT_ADDED);
-    }
-
-    @Test
-    void assigningATaskToYourselfCreatesNothing() {
-        User actor = user(1, "actor");
-
-        service.taskAssigned(task(actor, actor), actor, actor);
-
-        verify(notifications, never()).save(any());
-    }
-
-    @Test
-    void assigneeReceivesAnAssignmentNotification() {
-        User actor = user(1, "actor");
-        User assignee = user(2, "assignee");
-
-        service.taskAssigned(task(actor, assignee), actor, assignee);
-
-        List<Notification> saved = captureSaved(1);
-        assertThat(saved.get(0).getRecipient().getId()).isEqualTo(2L);
-        assertThat(saved.get(0).getType()).isEqualTo(NotificationType.TASK_ASSIGNED);
-        assertThat(saved.get(0).getMessage()).contains("actor", "Fix bug");
+        TaskNotificationEvent event = publishedEvent();
+        assertThat(event.type()).isEqualTo(NotificationType.COMMENT_ADDED);
+        assertThat(event.assigneeId()).isNull();
+        assertThat(event.creatorId()).isEqualTo(3L);
+        verifyNoNotificationRowWasSaved();
     }
 
     @Test
@@ -141,10 +118,14 @@ class NotificationServiceTest {
 
     // ---- helpers ----
 
-    private List<Notification> captureSaved(int expectedCount) {
-        ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
-        verify(notifications, times(expectedCount)).save(captor.capture());
-        return captor.getAllValues();
+    private TaskNotificationEvent publishedEvent() {
+        ArgumentCaptor<TaskNotificationEvent> captor = ArgumentCaptor.forClass(TaskNotificationEvent.class);
+        verify(events).publishEvent(captor.capture());
+        return captor.getValue();
+    }
+
+    private void verifyNoNotificationRowWasSaved() {
+        org.mockito.Mockito.verifyNoInteractions(notifications);
     }
 
     private Task task(User creator, User assignee) {

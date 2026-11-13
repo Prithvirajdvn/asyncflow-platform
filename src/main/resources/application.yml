@@ -21,9 +21,19 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+  lifecycle:
+    timeout-per-shutdown-phase: 30s   # with graceful shutdown: how long in-flight requests may finish
+  servlet:
+    multipart:
+      enabled: false                  # the API has no file uploads, so the feature stays off
 
 server:
   port: ${SERVER_PORT:8080}
+  shutdown: graceful                  # finish running requests on SIGTERM (Docker / cloud stop)
+  error:
+    include-message: never            # the built-in error page never leaks internals
+    include-stacktrace: never         # (our own errors use the ApiError JSON from GlobalExceptionHandler)
+    include-binding-errors: never
 
 management:
   endpoints:
@@ -39,3 +49,15 @@ app:
     secret: ${JWT_SECRET}                          # required, at least 32 characters; never commit it
     issuer: asyncflow
     access-token-ttl: ${JWT_ACCESS_TOKEN_TTL:15m}  # e.g. 15m, 1h
+  async:
+    notification:                # bounded thread pool for background notification work
+      core-pool-size: 2
+      max-pool-size: 4           # extra threads are only started when the queue is full
+      queue-capacity: 100
+      on-saturation: DROP        # DROP (log, count, discard) or CALLER_RUNS (log, count, run on the request thread)
+      await-termination-seconds: 10
+
+logging:
+  pattern:
+    # every log line shows the request's correlation id and, in background notification work, the task id
+    level: "%5p [cid=%X{correlationId:-},task=%X{taskId:-}]"

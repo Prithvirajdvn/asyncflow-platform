@@ -15,8 +15,6 @@ import org.springframework.data.repository.query.Param;
 
 public interface TaskRepository extends JpaRepository<Task, Long>, JpaSpecificationExecutor<Task> {
 
-    Page<Task> findByProjectId(Long projectId, Pageable pageable);
-
     /** Filtered, paged search; the entity graph loads creator and assignee in the same query (no N+1). */
     @Override
     @EntityGraph(attributePaths = {"creator", "assignee"})

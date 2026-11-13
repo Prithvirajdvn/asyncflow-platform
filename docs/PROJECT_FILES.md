@@ -1,4 +1,4 @@
-# AsyncFlow: Project File Guide (as of Milestone 5)
+# AsyncFlow: Project File Guide (final, Milestone 7)
 
 This guide explains every file in the project: what it is for, and what each column, field and method means. Keep it in the `docs` folder of the project. As new milestones add files, add them here.
 
@@ -21,21 +21,24 @@ asyncflow/
 ├── pom.xml                         Maven build file (dependencies, Java version)
 ├── .env.example                    Template for local secrets (copy to .env)
 ├── .gitignore                      Files Git must not track
-├── README.md                       Setup and run instructions
+├── README.md                       Overview, quick start, configuration, troubleshooting
 ├── docs/
 │   ├── PROJECT_FILES.md            This guide
 │   ├── API.md                      REST API contract, authentication, permissions, error format
-│   └── postman/AsyncFlow-M5.postman_collection.json   Importable Postman collection
+│   ├── ARCHITECTURE.md             Design decisions, trade-offs, security posture, interview questions
+│   ├── ASYNC_PROCESSING.md         How background notification processing works and its limits
+│   └── postman/AsyncFlow.postman_collection.json   Importable Postman collection
 └── src/
     ├── main/
     │   ├── java/com/asyncflow/
     │   │   ├── AsyncFlowApplication.java
-    │   │   ├── config/SchedulingConfig.java
+    │   │   ├── config/{SchedulingConfig, AsyncConfig}
     │   │   ├── common/
     │   │   │   ├── entity/Auditable.java
+    │   │   │   ├── async/MdcTaskDecorator.java
     │   │   │   ├── exception/{ApiException, ApiError, GlobalExceptionHandler}
     │   │   │   ├── text/Texts.java
-    │   │   │   └── web/{PageRequests, PageResponse}
+    │   │   │   └── web/{CorrelationIdFilter, PageRequests, PageResponse}
     │   │   ├── security/{CurrentUserProvider, JwtCurrentUserProvider, SecurityConfig, JwtConfig,
     │   │   │             JwtProperties, RevokedTokenValidator, JsonAuthenticationEntryPoint,
     │   │   │             JsonAccessDeniedHandler}
@@ -62,7 +65,10 @@ asyncflow/
     │   │   │                dto/ActivityResponse   service/ActivityService   controller/ActivityController
     │   │   └── notification/ entity/{NotificationType, Notification}   repository/NotificationRepository
     │   │                    dto/{NotificationResponse, UnreadCountResponse}
-    │   │                    service/NotificationService   controller/NotificationController
+    │   │                    service/{NotificationService, NotificationCreator}
+    │   │                    event/{TaskNotificationEvent, NotificationEventListener}
+    │   │                    async/{NotificationExecutorProperties, NotificationRejectionHandler}
+    │   │                    controller/NotificationController
     │   └── resources/
     │       ├── application.yml
     │       ├── application-local.yml
@@ -70,14 +76,24 @@ asyncflow/
     └── test/
         ├── java/com/asyncflow/
         │   ├── AsyncFlowApplicationTests.java
+        │   ├── testsupport/CapturingAppender.java
+        │   ├── common/exception/GlobalExceptionHandlerTest
+        │   ├── common/text/TextsTest
+        │   ├── common/web/{CorrelationIdFilterTest, PageRequestsTest}
+        │   ├── config/AsyncConfigTest
+        │   ├── security/JwtPropertiesTest
         │   ├── persistence/ {RepositoryTestBase, UserRepositoryTest, ProjectRepositoryTest,
-        │   │                 TaskRepositoryTest, NotificationRepositoryTest, CollaborationRepositoryTest}
-        │   ├── project/service/ProjectMemberServiceTest
+        │   │                 TaskRepositoryTest, NotificationRepositoryTest, CollaborationRepositoryTest,
+        │   │                 RevokedTokenRepositoryTest}
+        │   ├── project/service/ {ProjectServiceTest, ProjectMemberServiceTest}
         │   ├── task/service/TaskServiceTest
         │   ├── comment/service/CommentServiceTest
-        │   ├── notification/service/NotificationServiceTest
+        │   ├── activity/service/ActivityServiceTest
+        │   ├── notification/service/ {NotificationServiceTest, NotificationCreatorTest,
+        │   │                         NotificationEventListenerTest}
         │   ├── auth/ {AuthServiceTest, AuthApiTest}
-        │   └── api/ {ProjectTaskApiTest, CollaborationApiTest}
+        │   └── api/ {ProjectTaskApiTest, CollaborationApiTest, ErrorHandlingApiTest, SecurityApiTest,
+        │             CommittingApiTestSupport, AsyncNotificationTest, AsyncSaturationTest}
         └── resources/application-test.yml
 ```
 
@@ -139,8 +155,10 @@ Setup instructions: prerequisites, database creation SQL, `.env` setup, how to r
 | File | Purpose |
 |---|---|
 | `docs/PROJECT_FILES.md` | This guide |
-| `docs/API.md` | The REST API contract: every endpoint with body and status codes, how authentication and logout work (and their limitations), the project role permission table, list filters, the optimistic-locking rule, comments, the activity history (what is recorded and when), notifications (who gets one) and the error format |
-| `docs/postman/AsyncFlow-M5.postman_collection.json` | Postman collection with folders 0 Setup, 1 Auth, 2 Projects, 3 Members, 4 Tasks, 5 Comments, 6 Activity, 7 Notifications and 8 Cleanup. Collection variables: `baseUrl`, `password`, `actingAs` (alice, bob or carol: who the requests act as), `token_alice/bob/carol`, `userId_alice/bob/carol`, `projectId`, `taskId`, `taskVersion`, `commentId`, `notificationId`. A collection-level script adds `Authorization: Bearer <token of actingAs>` to every request except register, login and health. Login requests save the token and user id; create requests save the new ids; the task update saves the new version. Folder 7 starts with a request that switches `actingAs` to bob (bob is the assignee, so he has notifications) and ends with one that switches back to alice. Folder 8 holds the destructive requests (delete task, change role, remove member, delete project, logout) so the other folders can run in order without breaking each other |
+| `docs/API.md` | The final REST contract: an endpoint index with who may call each one, how authentication and logout work (and their limitations), the project role permission table, every endpoint with bodies and status codes, list filters, the optimistic-locking rule, comments, the activity history, notifications, correlation ids and the error format (400, 401, 403, 404, 405, 409, 415, 500) |
+| `docs/ASYNC_PROCESSING.md` | A design note on the background notification workflow: the step-by-step flow, why it runs after the commit, what `@Async` does not guarantee (a table of loss scenarios), self-invocation, transaction boundaries, the thread pool settings and how the pool treats them, tracing with correlation ids, how it is tested, and the path to a transactional outbox with RabbitMQ |
+| `docs/ARCHITECTURE.md` | The design in plain language: the request lifecycle, layering rules, the data model and integrity rules, a decisions-and-trade-offs table, concurrency, the honest limits of the async design, the security posture and its known gaps, the testing strategy, scaling and next steps, and ten interview questions with short answers |
+| `docs/postman/AsyncFlow.postman_collection.json` | The final Postman collection (42 requests) with folders 0 Setup, 1 Auth, 2 Projects, 3 Members, 4 Tasks, 5 Comments, 6 Activity, 7 Notifications, 8 Error cases and 9 Cleanup. Collection variables: `baseUrl`, `password`, `actingAs` (alice, bob or carol), `token_alice/bob/carol`, `userId_alice/bob/carol`, `projectId`, `taskId`, `taskVersion`, `commentId`, `notificationId`. A collection-level pre-request script adds `Authorization: Bearer <token>` to every request except register, login and health, and request names steer it: a name starting with `[no-auth]` sends no token and a name containing `[as:carol]` acts as that user. Login requests save tokens and user ids, create requests save ids, the task update saves the new version. Folder 7 switches `actingAs` to bob (the assignee) and back; folder 8 contains requests that must fail, each with its expected status in its name and a test for it; folder 9 holds the destructive requests (delete task, change role, remove member, delete project, logout) so everything can run in order |
 
 ---
 
@@ -166,6 +184,16 @@ Shared configuration used in every environment. Environment-specific values come
 | `app.jwt.secret` | `${JWT_SECRET}` | Token signing secret; startup fails if missing or shorter than 32 characters |
 | `app.jwt.issuer` | `asyncflow` | Written into every token (`iss`) and checked when tokens are validated |
 | `app.jwt.access-token-ttl` | `${JWT_ACCESS_TOKEN_TTL:15m}` | Token lifetime |
+| `app.async.notification.core-pool-size` | `2` | Threads always kept for background notification work |
+| `app.async.notification.max-pool-size` | `4` | Upper thread limit; extra threads start only when the queue is full; must be at least the core size |
+| `app.async.notification.queue-capacity` | `100` | How many pieces of work may wait for a free thread |
+| `app.async.notification.on-saturation` | `DROP` | When pool and queue are full: `DROP` (log, count, discard) or `CALLER_RUNS` (log, count, run on the request thread) |
+| `app.async.notification.await-termination-seconds` | `10` | How long a normal shutdown waits for queued work |
+| `logging.pattern.level` | `%5p [cid=%X{correlationId:-},task=%X{taskId:-}]` | Makes every log line show the request's correlation id and, in background notification work, the task id |
+| `spring.lifecycle.timeout-per-shutdown-phase` | `30s` | With graceful shutdown: how long running requests may take to finish when the application is stopped |
+| `spring.servlet.multipart.enabled` | `false` | File uploads are switched off because the API has none (a smaller attack surface) |
+| `server.shutdown` | `graceful` | On a stop signal (Docker, cloud) finish running requests instead of cutting them off |
+| `server.error.include-message`, `include-stacktrace`, `include-binding-errors` | `never` | Spring's built-in error output never contains messages, stack traces or binding details (the API's own errors come from `GlobalExceptionHandler`) |
 
 ### `src/main/resources/application-local.yml`
 
@@ -407,7 +435,6 @@ Methods: constructor `Task(project, title, creator)`, getters for all fields, se
 
 | Method | Meaning |
 |---|---|
-| `findByProjectId(projectId, Pageable)` | One page of a project's tasks (from Milestone 2; the API now uses the specification search instead) |
 | `findAll(Specification<Task>, Pageable)` | Overridden to add `@EntityGraph(attributePaths = {"creator", "assignee"})`, so each page of tasks loads its creator and assignee in the same query instead of one extra query per task |
 | `findWithDetailsById(id)` | Loads one task with creator and assignee (entity graph). "WithDetails" is only a readable label; Spring Data ignores it and queries by `id` |
 | `unassignInProject(projectId, userId, ts)` | Bulk `update` JPQL: sets `assignee = null` and `updatedAt = ts` for a project's tasks assigned to that user. Returns the number of rows changed. `@Modifying(flushAutomatically = true, clearAutomatically = true)` writes pending changes first and then clears the persistence context so no stale entities remain. Used when a member leaves a project. It does not bump `version` |
@@ -420,7 +447,6 @@ Methods: constructor `Task(project, title, creator)`, getters for all fields, se
 
 | Method | Meaning |
 |---|---|
-| `findByTaskIdOrderByCreatedAtAsc(taskId)` | A task's comments oldest first, as a plain list (Milestone 2) |
 | `findByTaskId(taskId, Pageable)` | One page of a task's comments. `@EntityGraph(attributePaths = "author")` loads each author in the same query instead of one extra query per comment (Milestone 5) |
 
 ### Activity feature
@@ -667,20 +693,96 @@ What is recorded:
 | `dto/UnreadCountResponse` | `unreadCount` |
 | `controller/NotificationController` | `GET /api/v1/notifications` (`unreadOnly`, `page`, `size`; newest first), `GET /unread-count`, `PATCH /{notificationId}/read` |
 
-`service/NotificationService` methods:
+`service/NotificationService` (reading side plus event publishing; since Milestone 6 it no longer creates rows itself):
 
 | Method | Meaning |
 |---|---|
-| `taskAssigned(task, actor, assignee)` | Notifies the new assignee, unless they assigned the task to themselves |
-| `statusChanged(task, actor, from, to)` | Notifies the task's assignee and creator (message: `<actor> changed "<title>" from X to Y`) |
-| `commentAdded(task, actor)` | Notifies the task's assignee and creator |
+| `taskAssigned(task, actor, assignee)` | `@Transactional(MANDATORY)`: publishes a `TaskNotificationEvent` of type `TASK_ASSIGNED`. Nothing is saved here |
+| `statusChanged(task, actor, from, to)` | `MANDATORY`: publishes a `TASK_STATUS_CHANGED` event carrying both statuses |
+| `commentAdded(task, actor)` | `MANDATORY`: publishes a `COMMENT_ADDED` event |
 | `list(userId, unreadOnly, pageable)` | The caller's own notifications as a page |
 | `markRead(userId, notificationId)` | Marks the caller's notification read. Someone else's or a missing one gives 404. Calling twice keeps the first `readAt` (idempotent) |
 | `unreadCount(userId)` | Number of unread notifications |
-| `recipients(task, actor)` (private) | Assignee and creator, without duplicates, without the actor, and only people who are still project members |
-| `save(...)` (private) | Creates the `Notification` row, shortening the message to 500 characters |
 
-In Milestone 5 the create methods run inside the request's transaction. Milestone 6 moves them to a background step after the transaction commits.
+`MANDATORY` means the method must be called inside an existing transaction (it throws otherwise), so an event can never be published outside the business transaction and silently disappear. The rows are created later by `NotificationCreator`, in the background (next section).
+
+### Asynchronous notification processing (Milestone 6)
+
+Read `docs/ASYNC_PROCESSING.md` for the full explanation. In short: `TaskService` / `CommentService` change data and call `NotificationService`, which only publishes a `TaskNotificationEvent`. After the transaction commits, `NotificationEventListener` runs on a small bounded thread pool and calls `NotificationCreator`, which saves the notification rows in its own transaction. The HTTP response does not wait for that. This is in-memory `@Async` work and is not durable.
+
+**`config/AsyncConfig.java`**
+
+| Member | Meaning |
+|---|---|
+| `@EnableAsync` | Switches on `@Async` processing |
+| `NOTIFICATION_EXECUTOR` | The bean name `"notificationExecutor"`, used by the listener's `@Async` |
+| `notificationRejectionHandler(properties)` | Creates the rejection handler for the configured saturation policy |
+| `notificationExecutor(properties, handler)` | Builds the `ThreadPoolTaskExecutor`: core, max and queue sizes from the settings, thread name prefix `notif-`, `MdcTaskDecorator`, the rejection handler, and `waitForTasksToCompleteOnShutdown` with the configured timeout so a normal shutdown lets queued work finish (a crash still loses it) |
+
+**`notification/async/NotificationExecutorProperties.java`**: record bound to `app.async.notification.*` with defaults.
+
+| Field | Meaning |
+|---|---|
+| `corePoolSize` (2), `maxPoolSize` (4), `queueCapacity` (100) | Pool bounds |
+| `onSaturation` (`DROP`) | `SaturationPolicy`: `DROP` or `CALLER_RUNS` |
+| `awaitTerminationSeconds` (10) | Shutdown wait |
+
+The compact constructor throws `IllegalArgumentException` if `maxPoolSize < corePoolSize`, so the application fails fast at startup.
+
+**`notification/async/NotificationRejectionHandler.java`**: called by the pool when it cannot accept more work.
+
+| Member | Meaning |
+|---|---|
+| `policy` | The configured `SaturationPolicy` |
+| `rejected` | Atomic counter of rejected tasks |
+| `rejectedExecution(task, executor)` | Always logs a WARN with active threads, queued items and the total; with `CALLER_RUNS` it then runs the task on the calling thread, with `DROP` it discards it |
+| `rejectedCount()` | The counter's value (used by tests) |
+
+**`common/async/MdcTaskDecorator.java`**: `decorate(runnable)` copies the logging context (`MDC`) of the submitting thread, sets it on the worker thread while the task runs, and restores the worker's previous context afterwards.
+
+**`common/web/CorrelationIdFilter.java`**: a servlet filter that runs first (`HIGHEST_PRECEDENCE`).
+
+| Member | Meaning |
+|---|---|
+| `HEADER` | `X-Correlation-Id` |
+| `MDC_KEY` | `correlationId`, the logging-context key |
+| `SAFE_ID` | Regex `[A-Za-z0-9._-]{1,64}`: only such client values are accepted, so no odd characters or fake log lines can be injected |
+| `doFilterInternal(...)` | Uses the client's id if safe, otherwise a new UUID; puts it in the logging context and the response header; always removes it from the context at the end |
+
+**`notification/event/TaskNotificationEvent.java`**: immutable record handed to another thread, so it holds only ids and text.
+
+| Field | Meaning |
+|---|---|
+| `type` | `NotificationType` (`TASK_ASSIGNED`, `TASK_STATUS_CHANGED`, `COMMENT_ADDED`) |
+| `taskId`, `taskTitle`, `projectId` | What the event is about |
+| `actorId`, `actorUsername` | Who did it (never notified) |
+| `assigneeId` | The task's assignee at that moment (the new assignee for `TASK_ASSIGNED`) |
+| `creatorId` | The task's creator |
+| `fromStatus`, `toStatus` | Only for status changes |
+
+`of(type, task, actor, assignee, from, to)` builds one; it must be called inside the transaction because it reads entity fields.
+
+**`notification/event/NotificationEventListener.java`**: `onTaskEvent(event)` is annotated `@Async("notificationExecutor")` and `@TransactionalEventListener(phase = AFTER_COMMIT)`. It puts `taskId` in the logging context, calls `NotificationCreator.createFor`, logs `Created N <type> notification(s) for task <id>`, and catches every exception into an ERROR log line (so it never throws). It always removes `taskId` from the logging context afterwards. It lives in its own bean so Spring's proxy really applies `@Async`.
+
+**`notification/service/NotificationCreator.java`**: `createFor(event)` is `@Transactional` and returns how many notifications it created.
+
+| Method | Meaning |
+|---|---|
+| `createFor(event)` | Returns 0 if the task no longer exists; otherwise builds the message, finds the recipients and saves one `Notification` per recipient |
+| `recipientIds(event)` (private) | For `TASK_ASSIGNED`: only the assignee. Otherwise: assignee and creator. Never the actor, no duplicates, and only people who are still project members |
+| `message(event)` (private) | The text, such as `bob changed "Fix bug" from TODO to COMPLETED`; cut to 500 characters |
+
+**Changed in Milestone 6:** `NotificationService` (now an event publisher, described above), `application.yml` (executor settings and the log pattern), `CollaborationApiTest` (notification scenario moved).
+
+### Cleanup and hardening (Milestone 7)
+
+| Change | Why |
+|---|---|
+| Removed `TaskRepository.findByProjectId` and `TaskCommentRepository.findByTaskIdOrderByCreatedAtAsc` | Nothing in the application used them any more (tasks use the specification search, comments the paged `findByTaskId`) |
+| Updated the comment on `CurrentUserProvider` | It still described the removed temporary header login |
+| `application.yml`: `server.shutdown: graceful`, `spring.lifecycle.timeout-per-shutdown-phase`, `server.error.include-*: never`, `spring.servlet.multipart.enabled: false` | Production readiness for containers and cloud (clean stop, no leaked internals, no unused upload feature) |
+| New tests (see section 6) | Closed the gaps found in the review against the requirements: error handling, pagination rules, configuration validation, remaining service logic, token cleanup, security posture |
+| New and rewritten documentation | `README.md`, `docs/API.md` (index), `docs/ARCHITECTURE.md`, Postman collection |
 
 ---
 
@@ -730,7 +832,8 @@ Abstract base class for repository tests.
 |---|---|
 | `newTaskGetsDefaultsAndVersion` | New tasks start as `TODO`, `MEDIUM`, version 0, with a creation time |
 | `staleUpdateIsRejectedByOptimisticLocking` | If the row's version is bumped behind the app's back, saving the old copy fails with `ObjectOptimisticLockingFailureException` |
-| `pagesTasksOfOneProjectOnly` | Paging returns 2 of 3 tasks for the right project, sorted newest first, and excludes other projects |
+| `pagesTasksOfOneProjectOnly` | Paging (through `TaskSpecifications`) returns 2 of 3 tasks for the right project, sorted newest first, and excludes other projects |
+| `dynamicFiltersCombineAndIgnoreMissingValues` | On real PostgreSQL: priority, status, assignee and due-date filters combine; both date bounds are inclusive; tasks without a due date never match a date filter (`count(...)` and `noFilter()` are helpers) |
 
 ### `persistence/NotificationRepositoryTest.java`
 
@@ -830,15 +933,64 @@ Runs through the real security filter chain and PostgreSQL; rolled back after ea
 
 ### `notification/service/NotificationServiceTest.java` (unit test, Mockito)
 
+Rewritten in Milestone 6: the service now publishes events, so the tests capture the published event.
+
 | Test | What it checks |
 |---|---|
-| `statusChangeNotifiesAssigneeAndCreatorButNotTheActor` | Two notifications, to the assignee and the creator, with the right type and message |
-| `actorIsNeverNotifiedAboutTheirOwnAction` | If the actor is the only related person, nothing is saved |
-| `aCreatorWhoLeftTheProjectIsSkipped` | Only people who are still project members receive notifications |
-| `assigningATaskToYourselfCreatesNothing` | No self-notification |
-| `assigneeReceivesAnAssignmentNotification` | One `TASK_ASSIGNED` notification to the assignee |
+| `taskAssignedPublishesAnEventWithPlainIdsAndNothingIsSavedYet` | The event holds type, task id and title, project id, actor id and name, assignee id and creator id, and no notification row is saved |
+| `statusChangedPublishesAnEventWithBothStatuses` | `fromStatus` and `toStatus` are in the event |
+| `commentAddedPublishesAnEventForTheTask` | Type `COMMENT_ADDED`; a missing assignee gives a null `assigneeId` |
 | `markReadRejectsSomeoneElsesNotification` | 404 for another user's notification |
 | `markReadKeepsTheFirstReadTimeWhenCalledTwice` | Marking read twice does not change `readAt` |
+
+### `notification/service/NotificationCreatorTest.java` (unit test, Mockito)
+
+The recipient rules (moved here from the old service test), tested on `createFor(event)` with mocked repositories.
+
+| Test | What it checks |
+|---|---|
+| `statusChangeNotifiesAssigneeAndCreatorButNotTheActor` | Two rows, right type and message |
+| `theActorIsNeverNotifiedAboutTheirOwnAction` | Nothing is saved when the only related person is the actor |
+| `aCreatorWhoLeftTheProjectIsSkipped` | Only current project members get a notification |
+| `anAssignmentNotifiesOnlyTheNewAssignee` | The creator is not even looked up for `TASK_ASSIGNED` |
+| `assigningATaskToYourselfCreatesNothing` | No self-notification |
+| `aTaskDeletedBeforeTheBackgroundStepRunsCreatesNothing` | Returns 0 and touches nothing |
+| `aVeryLongTitleStillFitsTheMessageColumn` | The message is cut to 500 characters ending in `...` |
+
+### `notification/service/NotificationEventListenerTest.java` (unit test, Mockito)
+
+Captures the listener's log output with `CapturingAppender`.
+
+| Test | What it checks |
+|---|---|
+| `logsHowManyNotificationsWereCreatedWithTheTaskIdAndThenClearsIt` | An INFO line `Created 2 TASK_ASSIGNED notification(s) for task 5` with `taskId` in the logging context, which is cleared afterwards |
+| `aFailureIsLoggedWithTheTaskIdAndNeverRethrown` | An exception becomes an ERROR line with the task id and stack trace; the listener does not throw |
+
+### `common/web/CorrelationIdFilterTest.java` (unit test)
+
+| Test | What it checks |
+|---|---|
+| `generatesAnIdWhenTheClientSendsNone` | A UUID is created, put in the logging context during the request, echoed in the response header, and removed afterwards |
+| `usesASafeIdSentByTheClient` | A valid `X-Correlation-Id` is kept |
+| `replacesAnUnsafeOrTooLongIdWithAGeneratedOne` | Spaces, 65 characters or `<script>` are replaced with a UUID |
+| `clearsTheLoggingContextEvenWhenTheRequestFails` | The logging context is cleaned up when the chain throws |
+
+### `config/AsyncConfigTest.java` (unit test)
+
+Builds the executor from `AsyncConfig` with small pools so saturation can be forced reliably (`start(...)` creates and initialises it; `blockTheOnlyThread()` keeps its single thread busy).
+
+| Test | What it checks |
+|---|---|
+| `theExecutorIsBoundedAsConfigured` | Core size, max size and queue capacity match the settings |
+| `workRunsOnNamedPoolThreadsNotOnTheCaller` | The work runs on a thread named `notif-...` |
+| `whenSaturatedTheDropPolicyDiscardsTheWorkCountsItAndDoesNotThrow` | The extra task never runs, no exception, `rejectedCount()` is 1 |
+| `whenSaturatedTheCallerRunsPolicyRunsTheWorkOnTheCallingThread` | The task runs on the caller's thread and is counted |
+| `theLoggingContextIsCopiedToTheBackgroundThread` | `MDC` values reach the pool thread and the caller's context is untouched |
+| `maxPoolSizeSmallerThanCorePoolSizeIsRejectedAtStartup` | The properties object refuses inconsistent sizes |
+
+### `testsupport/CapturingAppender.java` (test helper)
+
+A Logback appender that stores a class's log events. `attachTo(Class)` starts and attaches it, `events()` returns what was captured, `detachFrom(Class)` removes it. `append` calls `prepareForDeferredProcessing()` so the thread name and logging context are captured on the logging thread.
 
 ### `comment/service/CommentServiceTest.java` (unit test, Mockito)
 
@@ -859,7 +1011,7 @@ Runs through the real security filter chain and PostgreSQL; rolled back after ea
 
 ### `api/CollaborationApiTest.java` (integration test)
 
-Same setup as `ProjectTaskApiTest` (real HTTP layer, security, PostgreSQL, rolled back after each test, four users: owner, member, viewer, outsider). `expectUnread(user, n)` asserts a user's unread count.
+Same setup as `ProjectTaskApiTest` (real HTTP layer, security, PostgreSQL, rolled back after each test, four users: owner, member, viewer, outsider). The notification scenarios moved to `AsyncNotificationTest`, because notifications are created after a commit and these tests never commit.
 
 | Test | What it checks |
 |---|---|
@@ -868,8 +1020,127 @@ Same setup as `ProjectTaskApiTest` (real HTTP layer, security, PostgreSQL, rolle
 | `commentsAreListedOldestFirstAndPaged` | Order and paging of comments |
 | `activityRecordsTheTaskLifecycleNewestFirst` | Five history entries with the right details and newest first; a no-op update adds nothing |
 | `outsidersCannotReadActivity` | 404 for non-members |
-| `notificationsFollowTheRecipientRulesAndStayPrivate` | Full scenario: who is notified for assignment, status change and comment; newest first; marking read (and not someone else's); unread count and `unreadOnly` filter |
 | `notificationEndpointsRequireAToken` | 401 without a token |
+
+### `api/CommittingApiTestSupport.java` (test base class)
+
+Notifications are created only after a commit, so tests that look for them must really commit. This abstract base class provides what such tests need: four users (`owner`, `member`, `viewer`, `outsider`) created in `@BeforeEach`; `@AfterEach deleteTestData()` deletes the projects the users own (which removes their tasks, members, comments and history) and then the users (which removes their notifications); helpers `call`, `createProject`, `addMember`, `createTask`, `idOf`, `unreadCount(user)` and `awaitQuietly(latch)` (waits at most 30 seconds so a stuck pool thread cannot hang forever). Subclasses add `@SpringBootTest`.
+
+### `api/AsyncNotificationTest.java` (integration test)
+
+| Test | What it checks |
+|---|---|
+| `theResponseDoesNotWaitForBackgroundProcessing` | With every pool thread blocked the API still answers 201, no notification exists yet and work is queued; after the threads are freed the notification appears |
+| `aRolledBackTransactionCreatesNoNotificationButACommittedOneDoes` | An event published in a transaction that is rolled back does nothing; the same event in a committed transaction creates the notification |
+| `theCorrelationIdReachesTheBackgroundThread` | The request's `X-Correlation-Id` is echoed, and the background log line is written on a `notif-` thread with that id and the task id in its logging context |
+| `notificationsFollowTheRecipientRulesAndStayPrivate` | The complete scenario (assignment, status change, comment), newest first, mark as read, the unread count and the `unreadOnly` filter, using Awaitility to wait for each notification |
+
+### `api/AsyncSaturationTest.java` (integration test)
+
+Starts its own application context with a one-thread pool and no queue (`app.async.notification.*` overridden in `@SpringBootTest(properties = ...)`).
+
+| Test | What it checks |
+|---|---|
+| `aSaturatedExecutorNeverBreaksTheRequest` | While the only thread is busy, creating an assigned task still returns 201; `rejectedCount()` goes up by one; no notification is created now or later (dropped work is not retried) |
+
+### `common/exception/GlobalExceptionHandlerTest.java` (unit test)
+
+Calls each handler method directly with a mock request and checks the status and the `ApiError` body. `exampleTarget(...)` and `parameter()` build a `MethodParameter` that Spring's exceptions need.
+
+| Test | What it checks |
+|---|---|
+| `anApiExceptionKeepsItsStatusAndMessage` | 404 with status, reason phrase, message, request path and timestamp; no field errors |
+| `validationFailuresListEveryInvalidField` | 400 "Validation failed" with one entry per invalid field |
+| `anUnreadableBodyGivesAGenericMessageWithoutParserDetails` | 400 and the internal class name in the parser message is not returned |
+| `aBadParameterValueNamesTheParameter` | 400 `Invalid value 'abc' for parameter 'projectId'` |
+| `anOptimisticLockFailureIsAConflict` | 409 |
+| `aDatabaseConstraintViolationIsAConflictThatDoesNotLeakSql` | 409 with a generic message that does not contain the constraint name |
+| `securityExceptionsThrownInsideControllersAreNot500s` | 403 and 401, without the internal exception text |
+| `springsOwnClientErrorsKeepTheirStatus` | 405 (wrong method) and 404 (no such path) are kept, not turned into 500 |
+| `anUnexpectedExceptionBecomesAGeneric500` | 500 "An unexpected error occurred" with no internal text |
+
+### `common/web/PageRequestsTest.java` (unit test)
+
+| Test | What it checks |
+|---|---|
+| `buildsAPageWithTheRequestedSortAndAnIdTieBreakerInTheSameDirection` | Page number, size, sort field and the `id` tie-breaker direction |
+| `theDirectionDefaultsToAscendingAndIsCaseInsensitive` | `title` is ascending; `DESC` works |
+| `theMaximumPageSizeIsAccepted` | 100 is allowed |
+| `aNegativePageIsRejected` | 400 mentioning `page` |
+| `aPageSizeOutsideTheLimitsIsRejected` | 0 and 101 give 400 |
+| `aSortFieldThatIsNotWhitelistedIsRejectedAndTheAllowedOnesAreListed` | 400 and the allowed fields are named |
+| `aSortDirectionOtherThanAscOrDescIsRejected` | 400 |
+
+### `common/text/TextsTest.java` (unit test)
+
+`nullStaysNull`, `textThatFitsIsReturnedUnchanged` (also exactly at the limit) and `longerTextIsCutToTheLimitEndingInDots` (`abcdefghij` with limit 8 becomes `abcde...`).
+
+### `security/JwtPropertiesTest.java` (unit test)
+
+Uses Spring's `ApplicationContextRunner` to start a tiny context with only the settings class.
+
+| Test | What it checks |
+|---|---|
+| `validSettingsAreBound` | A 32-character secret, issuer and `15m` lifetime are accepted and read correctly |
+| `aSecretShorterThan32CharactersStopsStartup` | The context fails, naming `app.jwt` |
+| `aMissingSecretStopsStartup` | The context fails |
+| `theSecretIsNeverPrintedByToString` | `toString()` shows `***`, not the secret |
+
+### `project/service/ProjectServiceTest.java` (unit test, Mockito)
+
+| Test | What it checks |
+|---|---|
+| `creatingAProjectMakesTheCallerItsOwnerMember` | Trimmed name, response role `OWNER`, and an `OWNER` membership is saved |
+| `listingShowsTheCallersRoleInEachProject` | Each listed project carries the caller's role in it |
+| `aNonMemberGetsNotFound` | 404 |
+| `onlyTheOwnerMayUpdateTheProject` | An `ADMIN` gets 403 and nothing is saved |
+| `theOwnerChangesOnlyTheFieldsThatWereSent` | Name changes, description is kept, saved and flushed |
+| `anUpdateWithNothingToChangeIsRejected` | 400 |
+| `onlyTheOwnerMayDeleteTheProject` | An `ADMIN` gets 403 and nothing is deleted |
+| `theOwnerDeletesTheProjectAndItIsFlushedAtOnce` | `deleteById` and `flush` are called |
+
+### `activity/service/ActivityServiceTest.java` (unit test, Mockito)
+
+| Test | What it checks |
+|---|---|
+| `recordStoresWhoDidWhatToWhichTask` | Actor, task, project, action and details of the saved row |
+| `veryLongDetailsAreCutToFitTheColumn` | 600 characters become 500 ending in `...` |
+| `aNonMemberCannotReadTheHistory` | 404 and the history repository is never queried |
+| `aMemberSeesTheHistoryEvenAsAViewer` | A `VIEWER` gets the page, with the actor's id |
+
+### `persistence/RevokedTokenRepositoryTest.java` (repository test)
+
+Imports `RevokedTokenCleanup` into the JPA test slice.
+
+| Test | What it checks |
+|---|---|
+| `aRevokedTokenCanBeLookedUpByItsId` | `existsById` finds a stored token id and not an unknown one |
+| `theCleanupJobDeletesOnlyTokensThatHaveExpiredAnyway` | `purgeExpired()` removes the expired row and keeps the valid one |
+
+### `api/ErrorHandlingApiTest.java` (integration test)
+
+Unusual requests through the whole stack must give clean 4xx errors, never a 500. Rolled back after each test.
+
+| Test | What it checks |
+|---|---|
+| `aWrongHttpMethodReturns405` | `DELETE /auth/me` gives 405 in the standard error JSON |
+| `aBodyThatIsNotJsonReturns415` | A `text/plain` body gives 415 |
+| `aMissingBodyReturns400` | A JSON request with no body gives 400 |
+| `aNonNumericIdInThePathReturns400` | `/projects/abc` names the parameter |
+| `anUnknownEnumValueOrBadDateInTheBodyReturns400` | `priority: URGENT` and `dueDate: 31-12-2026` give 400 |
+| `invalidPaginationParametersReturn400` | `page=-1`, `size=0` and `page=abc` give 400 |
+| `everyErrorHasTheSameFields` | A 404 has `timestamp`, `status`, `error`, `message` and `path` |
+
+### `api/SecurityApiTest.java` (integration test)
+
+| Test | What it checks |
+|---|---|
+| `everyEndpointExceptRegisterLoginAndHealthNeedsAToken` | A list of API and actuator paths all answer 401 without a token |
+| `healthRegisterAndLoginAreReachableWithoutAToken` | Health shows only `UP` with no details; register and login are reachable (an empty body gives 400, not 401) |
+| `protectiveHeadersAreSentOnEveryResponse` | `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and a no-store cache header |
+| `aTokenInTheQueryStringIsNotAccepted` | `?access_token=` gives 401 |
+| `errorResponsesNeverContainStackTracesOrClassNames` | A malformed request returns no `trace`, no `Exception` and no package names |
+| `aValidTokenOfAUserWhoNoLongerExistsIsHandledCleanly` | `GET /auth/me` gives 401 "User no longer exists" |
 
 ---
 
@@ -936,3 +1207,27 @@ Same setup as `ProjectTaskApiTest` (real HTTP layer, security, PostgreSQL, rolle
 | Idempotent | Doing it twice has the same effect as once (marking a notification read twice keeps the first read time) |
 | Tie-breaker sort | A second sort column (`id`) that makes ordering and paging deterministic when many rows share the same value |
 | In-app notification | A row in the database that the user fetches through the API, as opposed to an email or push message |
+| `@Async` | Runs a method on another thread (from a thread pool) so the caller does not wait. Works through a proxy, so it only applies when the method is called from another bean. In-memory: not durable |
+| `ThreadPoolTaskExecutor` | Spring's thread pool. Work goes to a free core thread, then the queue, and only when the queue is full to extra threads up to the maximum; beyond that it is rejected |
+| Bounded executor | A pool with a maximum number of threads and a limited queue, so a burst of requests cannot create unlimited threads or unlimited pending work |
+| Backpressure / saturation | What happens when work arrives faster than the pool can handle it. Here: `DROP` (discard) or `CALLER_RUNS` (the caller does the work and so slows down) |
+| `@TransactionalEventListener(AFTER_COMMIT)` | A listener that is called only after the publishing transaction has committed; if it rolls back the listener is never called |
+| Domain event | A small immutable message saying that something happened (`TaskNotificationEvent`); the publisher does not know who reacts to it |
+| Self-invocation | A method calling another method of its own class bypasses Spring's proxy, so `@Async` and `@Transactional` on the called method do not apply |
+| `Propagation.REQUIRED` / `MANDATORY` | REQUIRED: join the current transaction or start one. MANDATORY: must already be inside one |
+| Eventual consistency | The result appears shortly after the response, not necessarily before it (a notification a few milliseconds later) |
+| At-most-once vs at-least-once | Here delivery is at-most-once (it may be lost, it is never repeated). A broker with retries gives at-least-once and needs idempotent consumers |
+| Transactional outbox | Saving an "event to send" row in the same database transaction as the business change, and sending it to a broker afterwards, so neither can happen without the other |
+| `MDC` (mapped diagnostic context) | Per-thread key/value data that the logging pattern prints on every line, such as the correlation id |
+| `TaskDecorator` | A hook that wraps every task submitted to a pool; used here to copy the `MDC` to the pool thread |
+| Correlation id | An id that follows one request through all log lines and threads, returned in `X-Correlation-Id` |
+| Awaitility | A test library that polls until a condition becomes true (or a timeout), used to wait for background work without fixed sleeps |
+| Graceful shutdown | On a normal stop the pool finishes queued work (up to a time limit). It cannot help after a crash |
+| `ApplicationContextRunner` | A Spring Boot test helper that starts a small application context with chosen settings, used to test that bad configuration stops startup |
+| Fail fast | Refuse to start with invalid configuration (a short secret) instead of running insecurely |
+| Whitelist | Accept only listed values (sortable fields, safe correlation ids) and reject everything else |
+| Defense in depth | Several independent protections for the same risk (database constraints and service checks and tests) |
+| Security headers | Response headers such as `X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY` that tell browsers to be stricter |
+| Graceful shutdown | On a stop signal, finish running requests before exiting (`server.shutdown: graceful`) |
+| Modular monolith | One deployable application whose parts (features) are kept separate, so it could be split later |
+| Optimistic vs pessimistic locking | Optimistic: detect a conflicting change when saving (version number). Pessimistic: lock the row while someone edits it |
