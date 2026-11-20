@@ -1,0 +1,7 @@
+# Environment variables & secrets
+.env
+.env.*
+
+# Build artifacts & Git history (keeps Docker builds fast and clean)
+target/
+.git/

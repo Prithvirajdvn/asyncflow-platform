@@ -8,6 +8,8 @@ import java.io.IOException;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.slf4j.MDC;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
@@ -24,6 +26,8 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
 
     public static final String HEADER = "X-Correlation-Id";
     public static final String MDC_KEY = "correlationId";
+    
+    private static final Logger log = LoggerFactory.getLogger(CorrelationIdFilter.class);
 
     /** Only short, plain values are accepted, so a client cannot inject odd characters or fake lines into the logs. */
     private static final Pattern SAFE_ID = Pattern.compile("[A-Za-z0-9._-]{1,64}");
@@ -36,6 +40,7 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
         MDC.put(MDC_KEY, id);
         response.setHeader(HEADER, id);
         try {
+            log.info("Incoming request: {} {}", request.getMethod(), request.getRequestURI());
             chain.doFilter(request, response);
         } finally {
             MDC.remove(MDC_KEY);
