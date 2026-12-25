@@ -19,7 +19,12 @@ This guide explains every file in the project: what it is for, and what each col
 ```
 asyncflow/
 ├── pom.xml                         Maven build file (dependencies, Java version)
+├── Dockerfile                      Multi-stage image build (Maven/JDK 17 -> JRE 17, non-root)
+├── .dockerignore                   Files excluded from the Docker build context
+├── docker-compose.yml              Base Compose stack (db: postgres:16, app: asyncflow)
+├── docker-compose.override.yml     Local override binding ports to 127.0.0.1 only
 ├── .env.example                    Template for local secrets (copy to .env)
+├── .env.docker.example             Template for Docker Compose env file (copy to .env.docker)
 ├── .gitignore                      Files Git must not track
 ├── README.md                       Overview, quick start, configuration, troubleshooting
 ├── docs/
@@ -27,6 +32,7 @@ asyncflow/
 │   ├── API.md                      REST API contract, authentication, permissions, error format
 │   ├── ARCHITECTURE.md             Design decisions, trade-offs, security posture, interview questions
 │   ├── ASYNC_PROCESSING.md         How background notification processing works and its limits
+│   ├── DOCKER.md                   Docker image, Compose networking, verification and reset guide
 │   └── postman/AsyncFlow.postman_collection.json   Importable Postman collection
 └── src/
     ├── main/
@@ -146,6 +152,18 @@ A template for the git-ignored `.env` file. Copy it to `.env` and set real value
 
 Lists what Git must never commit: `target/` (build output), `.env` (your passwords), IDE folders and files (`.idea/`, `*.iml`, `.vscode/`, `.classpath`, `.project`, `.settings/`) and `*.log`.
 
+### `.dockerignore`, `Dockerfile`, `docker-compose.yml`, `docker-compose.override.yml`, `.env.docker.example`
+
+Added/refined in Milestone 8 for containerized local development and deployment:
+
+| File | Purpose |
+|---|---|
+| `Dockerfile` | Multi-stage build: `maven:3.9-eclipse-temurin-17` (caches `pom.xml` dependencies separately from `src/`) to `eclipse-temurin:17-jre`, non-root `appuser` (UID `10001`), exec-form `ENTRYPOINT` with `-XX:MaxRAMPercentage=75.0` |
+| `.dockerignore` | Excludes `target/`, `.git/`, `.idea/`, `.vscode/`, `*.iml`, `.env`, `.env.*`, `aws-secrets.txt*`, and `*.log` from the build context |
+| `docker-compose.yml` | Runs `db` (`postgres:16`, named volume `db-data`, `pg_isready` healthcheck) and `app` (env from `.env.docker`, `SPRING_PROFILES_ACTIVE=prod`, `depends_on: service_healthy`, `restart: unless-stopped`, bash `/dev/tcp` healthcheck on `/actuator/health`); publishes no host ports |
+| `docker-compose.override.yml` | Automatically merged locally to bind `app` to `127.0.0.1:8080` and `db` to `127.0.0.1:5432` only |
+| `.env.docker.example` | Template for git-ignored `.env.docker` (`POSTGRES_DB`, `DB_URL=jdbc:postgresql://db:5432/asyncflow`, `DB_USERNAME`, `DB_PASSWORD`, `SERVER_PORT`, `SPRING_PROFILES_ACTIVE`, `JWT_SECRET`, `JWT_ACCESS_TOKEN_TTL`) |
+
 ### `README.md`
 
 Setup instructions: prerequisites, database creation SQL, `.env` setup, how to run and test, and troubleshooting.
@@ -157,6 +175,7 @@ Setup instructions: prerequisites, database creation SQL, `.env` setup, how to r
 | `docs/PROJECT_FILES.md` | This guide |
 | `docs/API.md` | The final REST contract: an endpoint index with who may call each one, how authentication and logout work (and their limitations), the project role permission table, every endpoint with bodies and status codes, list filters, the optimistic-locking rule, comments, the activity history, notifications, correlation ids and the error format (400, 401, 403, 404, 405, 409, 415, 500) |
 | `docs/ASYNC_PROCESSING.md` | A design note on the background notification workflow: the step-by-step flow, why it runs after the commit, what `@Async` does not guarantee (a table of loss scenarios), self-invocation, transaction boundaries, the thread pool settings and how the pool treats them, tracing with correlation ids, how it is tested, and the path to a transactional outbox with RabbitMQ |
+| `docs/DOCKER.md` | Milestone 8 guide: how the multi-stage image and Compose stack work, container networking, PowerShell run/verification commands, non-root and image-size checks, data reset (`down` vs `down -v`), and troubleshooting |
 | `docs/ARCHITECTURE.md` | The design in plain language: the request lifecycle, layering rules, the data model and integrity rules, a decisions-and-trade-offs table, concurrency, the honest limits of the async design, the security posture and its known gaps, the testing strategy, scaling and next steps, and ten interview questions with short answers |
 | `docs/postman/AsyncFlow.postman_collection.json` | The final Postman collection (42 requests) with folders 0 Setup, 1 Auth, 2 Projects, 3 Members, 4 Tasks, 5 Comments, 6 Activity, 7 Notifications, 8 Error cases and 9 Cleanup. Collection variables: `baseUrl`, `password`, `actingAs` (alice, bob or carol), `token_alice/bob/carol`, `userId_alice/bob/carol`, `projectId`, `taskId`, `taskVersion`, `commentId`, `notificationId`. A collection-level pre-request script adds `Authorization: Bearer <token>` to every request except register, login and health, and request names steer it: a name starting with `[no-auth]` sends no token and a name containing `[as:carol]` acts as that user. Login requests save tokens and user ids, create requests save ids, the task update saves the new version. Folder 7 switches `actingAs` to bob (the assignee) and back; folder 8 contains requests that must fail, each with its expected status in its name and a test for it; folder 9 holds the destructive requests (delete task, change role, remove member, delete project, logout) so everything can run in order |
 

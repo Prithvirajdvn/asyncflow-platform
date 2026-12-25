@@ -1,7 +1,18 @@
-# Environment variables & secrets
+# Build output
+target/
+
+# Git metadata
+.git/
+
+# IDE files
+.idea/
+.vscode/
+*.iml
+
+# Local environment files and secrets
 .env
 .env.*
+aws-secrets.txt*
 
-# Build artifacts & Git history (keeps Docker builds fast and clean)
-target/
-.git/
+# Logs
+*.log

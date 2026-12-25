@@ -4,7 +4,7 @@ A task management backend: users register and log in, create projects, invite te
 and get in-app notifications. It is a Java 17 / Spring Boot 3 REST API on PostgreSQL, built to run locally first and to be easy to
 explain in a backend interview.
 
-Status: **Phase 1 complete** (runs locally on Windows; Docker, AWS, SSO and a message broker are the planned next phase).
+Status: **Phase 1 complete, containerized with Docker Compose** (AWS deployment guide included; SSO and a message broker are planned next).
 
 ## What it does
 
@@ -107,9 +107,9 @@ The full contract (bodies, filters, permissions, error format) is in `docs/API.m
 - Missing or non-member access returns 404 for projects, so other people's projects cannot be discovered.
 - Not built yet (deliberately): rate limiting or account lockout, refresh tokens, email verification, password reset, CORS configuration. See `docs/ARCHITECTURE.md`.
 
-## Docker and cloud readiness (for the next phase)
+## Docker and cloud readiness
 
-The application is already configured the way containers and cloud platforms expect:
+The application includes a multi-stage `Dockerfile`, `docker-compose.yml`, and `docker-compose.override.yml` (see `docs/DOCKER.md` for full setup using `.env.docker.example` and `docker compose --env-file .env.docker up --build`) and is configured the way containers and cloud platforms expect:
 - All environment-specific values are environment variables; there is nothing to change in the code or the jar.
 - Build a runnable jar: `mvn -DskipTests package`, then `java -jar target/asyncflow-0.1.0-SNAPSHOT.jar` with the variables above set and `SPRING_PROFILES_ACTIVE=prod`.
 - `/actuator/health` is the health-check URL. Shutdown is graceful (running requests finish; queued background work is given time to drain).

@@ -1,40 +1,33 @@
-FROM eclipse-temurin:21-jdk-jammy as deps
+# Stage 1: build the application JAR with Maven (JDK 17)
+FROM maven:3.9-eclipse-temurin-17 AS build
 
-WORKDIR /src_d
+WORKDIR /app
 
-COPY --chmod=0755 mvnw mvnw
-COPY .mvn/ .mvn/
+# Copy only the build descriptor first so the dependency layer is cached
+# whenever pom.xml has not changed.
+COPY pom.xml .
+RUN mvn -B -q dependency:go-offline
 
-RUN --mount=type=bind,source=pom.xml,target=pom.xml \
-    --mount=type=cache,target=/root/.m2 ./mvnw dependency:go-offline -DskipTests
+# Copy source code and package the executable Spring Boot fat JAR.
+COPY src ./src
+RUN mvn -B package -DskipTests && \
+    rm -f target/*.original && \
+    mv target/*.jar target/app.jar
 
-FROM deps as package
+# Stage 2: minimal JRE 17 runtime image running as a non-root user
+FROM eclipse-temurin:17-jre AS runtime
 
-WORKDIR /src_d
+RUN groupadd --system --gid 10001 appgroup && \
+    useradd --system --uid 10001 --gid appgroup --no-create-home appuser
 
-COPY ./src src/
-RUN --mount=type=bind,source=pom.xml,target=pom.xml \
-    --mount=type=cache,target=/root/.m2 \
-    ./mvnw clean install -DskipTests && \
-    mv target/$(./mvnw help:evaluate -Dexpression=project.artifactId -q -DforceStdout)-$(./mvnw help:evaluate -Dexpression=project.version -q -DforceStdout).jar target/app.jar
+WORKDIR /app
 
+COPY --from=build --chown=appuser:appgroup /app/target/app.jar /app/app.jar
 
-FROM package as extract
-
-WORKDIR /src_d
-
-RUN java -Djarmode=layertools -jar target/app.jar extract --destination target/extracted
-
-FROM eclipse-temurin:21-jre-jammy AS final
-
-RUN useradd -r -u 10001 appuser
 USER appuser
-
-COPY --from=extract src_d/target/extracted/dependencies/ ./
-COPY --from=extract src_d/target/extracted/spring-boot-loader/ ./
-COPY --from=extract src_d/target/extracted/snapshot-dependencies/ ./
-COPY --from=extract src_d/target/extracted/application/ ./
 
 EXPOSE 8080
 
-ENTRYPOINT [ "java", "org.springframework.boot.loader.launch.JarLauncher" ]
+# Use exec form so Java is PID 1 and receives SIGTERM directly for graceful shutdown.
+# MaxRAMPercentage lets the JVM respect container memory limits.
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-jar", "/app/app.jar"]

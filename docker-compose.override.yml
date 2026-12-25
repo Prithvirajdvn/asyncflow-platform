@@ -1,0 +1,10 @@
+# Local development override: automatically merged with docker-compose.yml.
+# Binds both ports to loopback (127.0.0.1) only so nothing is exposed on the LAN.
+services:
+  db:
+    ports:
+      - "127.0.0.1:5432:5432"
+
+  app:
+    ports:
+      - "127.0.0.1:8080:8080"
