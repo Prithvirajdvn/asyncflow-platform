@@ -2,6 +2,7 @@ package com.asyncflow.persistence;
 
 import com.asyncflow.project.entity.Project;
 import com.asyncflow.task.entity.Task;
+import com.asyncflow.testsupport.PostgresTestContainer;
 import com.asyncflow.user.entity.Role;
 import com.asyncflow.user.entity.User;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -9,15 +10,22 @@ import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabas
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
 /**
- * Runs against the real PostgreSQL test database (not H2), so Flyway migrations, constraints
- * and cascades are exercised exactly as in production. Each test rolls back its changes.
+ * Runs against a shared Testcontainers PostgreSQL 16 instance (not H2), so Flyway migrations,
+ * constraints and cascades are exercised exactly as in production. Each test rolls back its changes.
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @ActiveProfiles("test")
 abstract class RepositoryTestBase {
+
+    @DynamicPropertySource
+    static void configurePostgres(DynamicPropertyRegistry registry) {
+        PostgresTestContainer.registerProperties(registry);
+    }
 
     @Autowired
     protected TestEntityManager em;

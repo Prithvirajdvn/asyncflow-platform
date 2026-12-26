@@ -22,14 +22,13 @@ Bean Validation, JUnit 5, Mockito, AssertJ, Awaitility, MockMvc.
 
 ## Quick start (Windows)
 
-**1. Install:** JDK 17 (IntelliJ can download it), Maven 3.9+ (IntelliJ bundles one), PostgreSQL 14+, Postman.
+**1. Install:** JDK 17 (IntelliJ can download it), Docker Desktop (with WSL 2 backend on Windows — required for tests and Compose), PostgreSQL 14+ (optional if you use Docker Compose), Postman. Maven is bundled via the Maven wrapper (`mvnw` / `mvnw.cmd`).
 
-**2. Create the databases** (pgAdmin Query Tool, or `psql -U postgres`):
+**2. Create the local database** (only if running without Docker; tests manage their own PostgreSQL 16 container via Testcontainers):
 
 ```sql
 CREATE USER asyncflow WITH PASSWORD 'choose-a-password';
 CREATE DATABASE asyncflow OWNER asyncflow;
-CREATE DATABASE asyncflow_test OWNER asyncflow;
 ```
 
 **3. Configure.** Copy the template and edit it (it is git-ignored; never commit it):
@@ -38,7 +37,7 @@ CREATE DATABASE asyncflow_test OWNER asyncflow;
 Copy-Item .env.example .env
 ```
 
-Set the two database passwords and `JWT_SECRET` (at least 32 random characters). Generate a secret in PowerShell:
+Set the database password and `JWT_SECRET` (at least 32 random characters). Generate a secret in PowerShell:
 
 ```powershell
 $b = New-Object byte[] 48; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
@@ -47,18 +46,17 @@ $b = New-Object byte[] 48; [System.Security.Cryptography.RandomNumberGenerator]:
 **4. Run and test:**
 
 ```powershell
-mvn spring-boot:run        # or run AsyncFlowApplication in IntelliJ
-mvn test                   # or run the test folder in IntelliJ
+.\mvnw.cmd spring-boot:run        # or run AsyncFlowApplication in IntelliJ
+.\mvnw.cmd test                   # starts a shared PostgreSQL 16 Testcontainers container (requires Docker)
 ```
 
-**5. Check:** `http://localhost:8080/actuator/health` returns `{"status":"UP"}`. The tests use the separate `asyncflow_test` database and need PostgreSQL running, but not the application.
+**5. Check:** `http://localhost:8080/actuator/health` returns `{"status":"UP"}`. Tests require Docker Desktop (with **WSL 2** enabled on Windows) and no local PostgreSQL installation or `TEST_DB_*` variables.
 
 ## Configuration reference
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | required | Main database connection |
-| `TEST_DB_URL`, `TEST_DB_USERNAME`, `TEST_DB_PASSWORD` | tests only | Test database connection |
 | `JWT_SECRET` | required | Token signing secret, at least 32 characters. The app refuses to start without it |
 | `JWT_ACCESS_TOKEN_TTL` | `15m` | How long a login token is valid (`15m`, `1h`, ...) |
 | `SERVER_PORT` | `8080` | HTTP port |

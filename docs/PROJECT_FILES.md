@@ -19,6 +19,8 @@ This guide explains every file in the project: what it is for, and what each col
 ```
 asyncflow/
 ├── pom.xml                         Maven build file (dependencies, Java version)
+├── mvnw / mvnw.cmd                 Maven wrapper scripts (Linux/macOS and Windows)
+├── .mvn/wrapper/                   Maven wrapper configuration (Maven 3.10.0)
 ├── Dockerfile                      Multi-stage image build (Maven/JDK 17 -> JRE 17, non-root)
 ├── .dockerignore                   Files excluded from the Docker build context
 ├── docker-compose.yml              Base Compose stack (db: postgres:16, app: asyncflow)
@@ -82,7 +84,7 @@ asyncflow/
     └── test/
         ├── java/com/asyncflow/
         │   ├── AsyncFlowApplicationTests.java
-        │   ├── testsupport/CapturingAppender.java
+        │   ├── testsupport/{CapturingAppender.java, PostgresTestContainer.java}
         │   ├── common/exception/GlobalExceptionHandlerTest
         │   ├── common/text/TextsTest
         │   ├── common/web/{CorrelationIdFilterTest, PageRequestsTest}
@@ -117,6 +119,7 @@ The Maven build file. It tells Maven which Java version to use, which libraries 
 |---|---|
 | `parent: spring-boot-starter-parent 3.3.5` | Supplies compatible versions of all Spring libraries, so individual dependencies need no version number |
 | `java.version = 17` | Compile and run with Java 17 |
+| `testcontainers.version = 1.21.4` | Overrides Spring Boot 3.3.5's bundled Testcontainers 1.19.8 so tests work with Docker Engine 29+ (minimum API version 1.44) |
 | `spring-boot-starter-web` | REST support: embedded Tomcat server, Spring MVC, JSON (Jackson) |
 | `spring-boot-starter-data-jpa` | Hibernate and Spring Data JPA for database access |
 | `spring-boot-starter-validation` | Bean Validation annotations (`@NotBlank`, `@Size`, ...), used from Milestone 3 |
@@ -128,6 +131,7 @@ The Maven build file. It tells Maven which Java version to use, which libraries 
 | `spring-boot-starter-security` | Spring Security: the filter chain that protects every request (Milestone 4) |
 | `spring-boot-starter-oauth2-resource-server` | Reads and validates `Authorization: Bearer` JWTs and brings the Nimbus library used to sign them. It does not need an external identity provider (Milestone 4) |
 | `spring-security-test` (test scope) | Test support for security (Milestone 4) |
+| `org.testcontainers:junit-jupiter`, `org.testcontainers:postgresql` (test scope) | Starts a shared `postgres:16` Docker container for integration tests so no local PostgreSQL is required (Milestone 9; versions managed by Spring Boot BOM) |
 | `spring-boot-maven-plugin` | Packages the app as a runnable jar and provides `mvn spring-boot:run` |
 
 Spring Security was added in Milestone 4; it stays compatible with a later Keycloak or Entra ID (OIDC) setup because tokens are validated through the standard resource-server support.
@@ -176,6 +180,8 @@ Setup instructions: prerequisites, database creation SQL, `.env` setup, how to r
 | `docs/API.md` | The final REST contract: an endpoint index with who may call each one, how authentication and logout work (and their limitations), the project role permission table, every endpoint with bodies and status codes, list filters, the optimistic-locking rule, comments, the activity history, notifications, correlation ids and the error format (400, 401, 403, 404, 405, 409, 415, 500) |
 | `docs/ASYNC_PROCESSING.md` | A design note on the background notification workflow: the step-by-step flow, why it runs after the commit, what `@Async` does not guarantee (a table of loss scenarios), self-invocation, transaction boundaries, the thread pool settings and how the pool treats them, tracing with correlation ids, how it is tested, and the path to a transactional outbox with RabbitMQ |
 | `docs/DOCKER.md` | Milestone 8 guide: how the multi-stage image and Compose stack work, container networking, PowerShell run/verification commands, non-root and image-size checks, data reset (`down` vs `down -v`), and troubleshooting |
+| `docs/learning/M8-explained.md` | Local-only plain-language learning guide for Milestone 8 (Docker image and Compose stack); excluded from Git via `.git/info/exclude` |
+| `docs/learning/M9-explained.md` | Local-only plain-language learning guide for Milestone 9 (Testcontainers and Maven wrapper); excluded from Git via `.git/info/exclude` |
 | `docs/ARCHITECTURE.md` | The design in plain language: the request lifecycle, layering rules, the data model and integrity rules, a decisions-and-trade-offs table, concurrency, the honest limits of the async design, the security posture and its known gaps, the testing strategy, scaling and next steps, and ten interview questions with short answers |
 | `docs/postman/AsyncFlow.postman_collection.json` | The final Postman collection (42 requests) with folders 0 Setup, 1 Auth, 2 Projects, 3 Members, 4 Tasks, 5 Comments, 6 Activity, 7 Notifications, 8 Error cases and 9 Cleanup. Collection variables: `baseUrl`, `password`, `actingAs` (alice, bob or carol), `token_alice/bob/carol`, `userId_alice/bob/carol`, `projectId`, `taskId`, `taskVersion`, `commentId`, `notificationId`. A collection-level pre-request script adds `Authorization: Bearer <token>` to every request except register, login and health, and request names steer it: a name starting with `[no-auth]` sends no token and a name containing `[as:carol]` acts as that user. Login requests save tokens and user ids, create requests save ids, the task update saves the new version. Folder 7 switches `actingAs` to bob (the assignee) and back; folder 8 contains requests that must fail, each with its expected status in its name and a test for it; folder 9 holds the destructive requests (delete task, change role, remove member, delete project, logout) so everything can run in order |
 
@@ -221,9 +227,13 @@ Applies only in the `local` profile.
 - `spring.config.import: optional:file:.env[.properties]` loads `KEY=VALUE` pairs from `.env` in the working directory. `optional` means no error if the file is missing (a missing file then shows up as an unresolved placeholder).
 - `logging.level.com.asyncflow: DEBUG` prints detailed logs for the app's own packages.
 
+### `mvnw`, `mvnw.cmd`, `.mvn/wrapper/maven-wrapper.properties`
+
+The Maven wrapper (wrapper `3.3.4`, configured for Maven `3.10.0`). Lets anyone build and test with `.\mvnw.cmd test` (Windows) or `./mvnw test` (Linux/macOS/CI) without installing Maven globally.
+
 ### `src/test/resources/application-test.yml`
 
-Applies when a test uses `@ActiveProfiles("test")`. It also imports `.env`, and points the datasource at `TEST_DB_URL`, `TEST_DB_USERNAME` and `TEST_DB_PASSWORD`, so tests use `asyncflow_test` and never touch your development data. It also sets a fixed, test-only `app.jwt.secret`, so tests need no real secret.
+Applies when a test uses `@ActiveProfiles("test")`. Sets a fixed, test-only `app.jwt.secret` so tests need no real secret. As of Milestone 9, it no longer loads `.env` or uses `TEST_DB_*` variables; datasource settings are supplied dynamically by `PostgresTestContainer` via `@DynamicPropertySource`.
 
 ---
 
@@ -1006,6 +1016,10 @@ Builds the executor from `AsyncConfig` with small pools so saturation can be for
 | `whenSaturatedTheCallerRunsPolicyRunsTheWorkOnTheCallingThread` | The task runs on the caller's thread and is counted |
 | `theLoggingContextIsCopiedToTheBackgroundThread` | `MDC` values reach the pool thread and the caller's context is untouched |
 | `maxPoolSizeSmallerThanCorePoolSizeIsRejectedAtStartup` | The properties object refuses inconsistent sizes |
+
+### `testsupport/PostgresTestContainer.java` (test helper, Milestone 9)
+
+Singleton Testcontainers helper holding one shared `PostgreSQLContainer<>("postgres:16")` for the entire test JVM (started once in a `static` initializer and cleaned up by Ryuk on JVM exit). Exposes `registerProperties(DynamicPropertyRegistry)` to wire `spring.datasource.url`, `spring.datasource.username`, and `spring.datasource.password` in `RepositoryTestBase`, `CommittingApiTestSupport`, `AsyncFlowApplicationTests`, `AuthApiTest`, `CollaborationApiTest`, `ErrorHandlingApiTest`, `ProjectTaskApiTest`, and `SecurityApiTest`.
 
 ### `testsupport/CapturingAppender.java` (test helper)
 

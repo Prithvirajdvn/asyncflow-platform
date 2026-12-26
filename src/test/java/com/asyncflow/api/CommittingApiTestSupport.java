@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.asyncflow.auth.service.TokenService;
 import com.asyncflow.notification.repository.NotificationRepository;
+import com.asyncflow.testsupport.PostgresTestContainer;
 import com.asyncflow.user.entity.Role;
 import com.asyncflow.user.entity.User;
 import com.asyncflow.user.repository.UserRepository;
@@ -20,6 +21,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -31,6 +34,11 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
  * Subclasses add the Spring Boot test annotations.
  */
 abstract class CommittingApiTestSupport {
+
+    @DynamicPropertySource
+    static void configurePostgres(DynamicPropertyRegistry registry) {
+        PostgresTestContainer.registerProperties(registry);
+    }
 
     @Autowired
     protected MockMvc mvc;

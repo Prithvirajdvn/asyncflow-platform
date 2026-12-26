@@ -1,12 +1,5 @@
-# Tests run against a real PostgreSQL database (separate from the dev database).
-spring:
-  config:
-    import: optional:file:.env[.properties]
-  datasource:
-    url: ${TEST_DB_URL}
-    username: ${TEST_DB_USERNAME}
-    password: ${TEST_DB_PASSWORD}
-
+# Tests run against a shared Testcontainers PostgreSQL 16 container (see PostgresTestContainer).
+# Datasource url, username and password are supplied dynamically via @DynamicPropertySource.
 app:
   jwt:
     # Test-only value so tests need no real secret. Never use it outside tests.
