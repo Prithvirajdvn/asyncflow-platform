@@ -25,6 +25,8 @@ asyncflow/
 ├── .dockerignore                   Files excluded from the Docker build context
 ├── docker-compose.yml              Base Compose stack (db: postgres:16, app: asyncflow)
 ├── docker-compose.override.yml     Local override binding ports to 127.0.0.1 only
+├── compose.prod.yml                Production overlay (Caddy 2, frontend/backend networks, hardening)
+├── Caddyfile                       Caddy 2 reverse proxy and automatic HTTPS config
 ├── .env.example                    Template for local secrets (copy to .env)
 ├── .env.docker.example             Template for Docker Compose env file (copy to .env.docker)
 ├── .gitignore                      Files Git must not track
@@ -35,6 +37,7 @@ asyncflow/
 │   ├── ARCHITECTURE.md             Design decisions, trade-offs, security posture, interview questions
 │   ├── ASYNC_PROCESSING.md         How background notification processing works and its limits
 │   ├── DOCKER.md                   Docker image, Compose networking, verification and reset guide
+│   ├── DEPLOY_EC2_DOCKER.md        EC2 migration runbook: systemd -> hardened Compose + Caddy 2 + rollback
 │   └── postman/AsyncFlow.postman_collection.json   Importable Postman collection
 └── src/
     ├── main/
@@ -166,7 +169,9 @@ Added/refined in Milestone 8 for containerized local development and deployment:
 | `.dockerignore` | Excludes `target/`, `.git/`, `.idea/`, `.vscode/`, `*.iml`, `.env`, `.env.*`, `aws-secrets.txt*`, and `*.log` from the build context |
 | `docker-compose.yml` | Runs `db` (`postgres:16`, named volume `db-data`, `pg_isready` healthcheck) and `app` (env from `.env.docker`, `SPRING_PROFILES_ACTIVE=prod`, `depends_on: service_healthy`, `restart: unless-stopped`, bash `/dev/tcp` healthcheck on `/actuator/health`); publishes no host ports |
 | `docker-compose.override.yml` | Automatically merged locally to bind `app` to `127.0.0.1:8080` and `db` to `127.0.0.1:5432` only |
-| `.env.docker.example` | Template for git-ignored `.env.docker` (`POSTGRES_DB`, `DB_URL=jdbc:postgresql://db:5432/asyncflow`, `DB_USERNAME`, `DB_PASSWORD`, `SERVER_PORT`, `SPRING_PROFILES_ACTIVE`, `JWT_SECRET`, `JWT_ACCESS_TOKEN_TTL`) |
+| `.env.docker.example` | Template for git-ignored `.env.docker` (`POSTGRES_DB`, `DB_URL=jdbc:postgresql://db:5432/asyncflow`, `DB_USERNAME`, `DB_PASSWORD`, `SERVER_PORT`, `SPRING_PROFILES_ACTIVE`, `JWT_SECRET`, `JWT_ACCESS_TOKEN_TTL`, `APP_DOMAIN`, `ACME_EMAIL`) |
+| `compose.prod.yml` | Milestone 10 production overlay: adds `proxy` (`caddy:2`), `frontend` and `internal: true` `backend` networks, non-root users, `no-new-privileges`, `cap_drop: ALL`, `read_only` filesystems with `tmpfs`, memory/CPU limits, and `json-file` log rotation (`10m` x `3`) |
+| `Caddyfile` | Milestone 10 Caddy 2 configuration: reads `APP_DOMAIN` and `ACME_EMAIL`, enables automatic HTTPS, adds security headers, and proxies to `app:8080` |
 
 ### `README.md`
 
@@ -180,6 +185,7 @@ Setup instructions: prerequisites, database creation SQL, `.env` setup, how to r
 | `docs/API.md` | The final REST contract: an endpoint index with who may call each one, how authentication and logout work (and their limitations), the project role permission table, every endpoint with bodies and status codes, list filters, the optimistic-locking rule, comments, the activity history, notifications, correlation ids and the error format (400, 401, 403, 404, 405, 409, 415, 500) |
 | `docs/ASYNC_PROCESSING.md` | A design note on the background notification workflow: the step-by-step flow, why it runs after the commit, what `@Async` does not guarantee (a table of loss scenarios), self-invocation, transaction boundaries, the thread pool settings and how the pool treats them, tracing with correlation ids, how it is tested, and the path to a transactional outbox with RabbitMQ |
 | `docs/DOCKER.md` | Milestone 8 guide: how the multi-stage image and Compose stack work, container networking, PowerShell run/verification commands, non-root and image-size checks, data reset (`down` vs `down -v`), and troubleshooting |
+| `docs/DEPLOY_EC2_DOCKER.md` | Milestone 10 runbook: fresh EC2 deployment (Amazon Linux 2023 + Ubuntu, swap, Docker/Compose install, volume setup, Caddy HTTPS, smoke/hardening checks, reboot test, updates) plus `systemd` migration & <5-minute rollback |
 | `docs/learning/M8-explained.md` | Local-only plain-language learning guide for Milestone 8 (Docker image and Compose stack); excluded from Git via `.git/info/exclude` |
 | `docs/learning/M9-explained.md` | Local-only plain-language learning guide for Milestone 9 (Testcontainers and Maven wrapper); excluded from Git via `.git/info/exclude` |
 | `docs/ARCHITECTURE.md` | The design in plain language: the request lifecycle, layering rules, the data model and integrity rules, a decisions-and-trade-offs table, concurrency, the honest limits of the async design, the security posture and its known gaps, the testing strategy, scaling and next steps, and ten interview questions with short answers |

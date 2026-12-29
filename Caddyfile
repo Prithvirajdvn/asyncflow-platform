@@ -1,0 +1,24 @@
+# Global options
+{
+	# Used by Let's Encrypt for certificate expiry notices.
+	email {$ACME_EMAIL}
+}
+
+# Automatic HTTPS: Caddy obtains and renews a Let's Encrypt TLS certificate
+# for APP_DOMAIN and automatically redirects HTTP (80) -> HTTPS (443).
+# For local smoke testing without a public domain, set APP_DOMAIN=localhost
+# (Caddy will use its internal self-signed certificate).
+{$APP_DOMAIN} {
+	# Security headers (TLS termination happens here at the proxy).
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	# Forward all requests to the Spring Boot app over the internal frontend network.
+	# Caddy automatically sets X-Forwarded-For, X-Forwarded-Proto, and X-Forwarded-Host.
+	reverse_proxy app:8080
+}

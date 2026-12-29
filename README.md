@@ -107,7 +107,7 @@ The full contract (bodies, filters, permissions, error format) is in `docs/API.m
 
 ## Docker and cloud readiness
 
-The application includes a multi-stage `Dockerfile`, `docker-compose.yml`, and `docker-compose.override.yml` (see `docs/DOCKER.md` for full setup using `.env.docker.example` and `docker compose --env-file .env.docker up --build`) and is configured the way containers and cloud platforms expect:
+The application includes a multi-stage `Dockerfile`, `docker-compose.yml`, `docker-compose.override.yml` (local loopback only — see `docs/DOCKER.md`), and a hardened production overlay `compose.prod.yml` with `Caddyfile` automatic HTTPS (see `docs/DEPLOY_EC2_DOCKER.md` for the EC2 migration runbook):
 - All environment-specific values are environment variables; there is nothing to change in the code or the jar.
 - Build a runnable jar: `mvn -DskipTests package`, then `java -jar target/asyncflow-0.1.0-SNAPSHOT.jar` with the variables above set and `SPRING_PROFILES_ACTIVE=prod`.
 - `/actuator/health` is the health-check URL. Shutdown is graceful (running requests finish; queued background work is given time to drain).

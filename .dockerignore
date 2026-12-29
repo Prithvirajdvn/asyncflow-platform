@@ -16,3 +16,8 @@ aws-secrets.txt*
 
 # Logs
 *.log
+
+# Compose / proxy files (mounted at runtime, not needed inside app image)
+compose.prod.yml
+docker-compose*.yml
+Caddyfile

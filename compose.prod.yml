@@ -1,0 +1,103 @@
+# Production Compose overlay for EC2 deployment.
+# Run together with docker-compose.yml (NEVER include docker-compose.override.yml in prod):
+#   docker compose -f docker-compose.yml -f compose.prod.yml --env-file .env.docker up -d --build
+#
+# Security design:
+# - Only `proxy` (Caddy 2) publishes ports 80 and 443.
+# - `frontend` connects proxy <-> app.
+# - `backend` connects app <-> db and is marked `internal: true` (no outbound internet,
+#   unreachable from proxy).
+# - All containers apply no-new-privileges, cap_drop: ALL, read-only root filesystem,
+#   memory/CPU limits, and bounded json-file log rotation.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  proxy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"   # HTTP/3 (QUIC); remove if UDP 443 is not opened in your Security Group
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?Set APP_DOMAIN in .env.docker}
+      ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL in .env.docker}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    tmpfs:
+      - /tmp
+    networks:
+      - frontend
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE   # required to bind privileged ports 80 and 443
+    read_only: true
+    mem_limit: 128m
+    cpus: 0.50
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  app:
+    restart: unless-stopped
+    user: "10001:10001"
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+    tmpfs:
+      - /tmp
+    networks:
+      - frontend
+      - backend
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    mem_limit: 640m
+    cpus: 1.00
+    logging: *default-logging
+
+  db:
+    restart: unless-stopped
+    user: "999:999"   # postgres user inside official postgres:16 Debian image
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql:uid=999,gid=999,mode=0775
+    networks:
+      - backend
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    mem_limit: 256m
+    cpus: 0.50
+    logging: *default-logging
+
+networks:
+  frontend:
+    driver: bridge
+  backend:
+    driver: bridge
+    internal: true
+
+volumes:
+  caddy-data:
+  caddy-config:
